@@ -15,11 +15,15 @@ if G.__NightHelperCleanup then
 end
 G.__NightHelperGen = (G.__NightHelperGen or 0) + 1
 local myGen = G.__NightHelperGen
+local function trace(...) end
 local resumePlay = G.__SmartFarmResumePlay
 local resumeHop = G.__SmartFarmResumeHop
 G.__SmartFarmResumePlay = nil
 G.__SmartFarmResumeHop = nil
 G.__SmartFarmAuto = nil
+local queueExpiry = G.__SmartFarmQueueExpiry
+G.__SmartFarmQueueExpiry = nil
+if queueExpiry and os.time() > queueExpiry then resumePlay = false resumeHop = false end
 local savedCfg = {}
 pcall(function()
 	if isfile and readfile and isfile("SAKIZU/SchoolCombat/state.json") then
@@ -47,8 +51,63 @@ local function saveCfg()
 end
 state = { play = startPlay, loot = startPlay, sell = startPlay, crouch = startPlay, stay = startPlay, hop = startHop, slot = startSlot, bag = {},
 	session = nil, kind = nil, revealed = {}, takeFired = {}, visited = {}, busy = false, crouched = false, duskAnswered = 0,
-	currentKey = nil, sessionComplete = false, bagAtStart = 0, takeCount = 0, completePending = false, nothingLeft = false, cooldown = {}, sessionKey = nil, hopping = false, sellShownPrompt = nil, patrolShelter = false, patrolSheltering = false, selling = false, crouchTryAt = 0, sessionClosedPremature = false, pendingCloseAt = 0, sessionOpenedAt = 0 }
-local SELF_PATH = "SAKIZU/SchoolCombat/SchoolCombatV2-v3.3.lua"
+	currentKey = nil, sessionComplete = false, bagAtStart = 0, takeCount = 0, completePending = false, nothingLeft = false, cooldown = {}, sessionKey = nil, hopping = false, sellShownPrompt = nil, patrolShelter = false, patrolSheltering = false, selling = false, crouchTryAt = 0, sessionClosedPremature = false, pendingCloseAt = 0, sessionOpenedAt = 0, ceilingDanger = false, ceilingEvacuating = false, caughtLatch = false, emptyScans = 0, hopFailures = 0, hopBackoffUntil = 0, promptServiceDown = false, activityText = "Ready", queueFailures = 0, promptDownSince = 0, forceLoad = false, forceLoadUntil = 0, lootFailStreak = 0, profileReady = false, recentServers = {}, claimPendingSince = 0, sellRefireAt = 0 }
+
+local activityDeadline = os.clock() + 30
+local opEpoch = 0
+local recoveryLevel = 0
+local function setActivity(text, secs, internal)
+	state.activityText = text
+	activityDeadline = os.clock() + (secs or 30)
+	if not internal then recoveryLevel = 0 end
+end
+local function heartbeat(text, secs) setActivity(text, secs) end
+local function idleHeartbeat(text, secs) setActivity(text, math.max(15, secs or 30), true) end
+local function callTimeout(secs, fn, ...)
+	local args = { ... }
+	local done, ok, result, timedOut = false, false, nil, false
+	task.spawn(function()
+		local callOk, callResult = pcall(function() return fn(table.unpack(args)) end)
+		if timedOut then return end
+		ok, result, done = callOk, callResult, true
+	end)
+	local t0 = os.clock()
+	while not done and os.clock() - t0 < secs and G.__NightHelperGen == myGen do task.wait(0.05) end
+	if not done then timedOut = true return false, "timeout", true end
+	return ok, result, false
+end
+local function invokeTimeout(remote, secs, ...)
+	return callTimeout(secs, function(...) return remote:InvokeServer(...) end, ...)
+end
+local function clearStaleSession(reason)
+	if state.session == nil then return false end
+	trace("WATCHDOG clear session=%s kind=%s reason=%s age=%.1f", tostring(state.session), tostring(state.kind), tostring(reason), os.clock() - (state.sessionOpenedAt or os.clock()))
+	state.session = nil state.kind = nil state.sessionKey = nil
+	state.completePending = false state.sessionComplete = false
+	return true
+end
+local bootStart = os.clock()
+local function bootSettled()
+	if os.clock() - bootStart >= 5 then return true end
+	local active = workspace:GetAttribute("NightSearchActive")
+	if active == nil then return false end
+	if active == true then return Lighting.ClockTime >= 19 or Lighting.ClockTime < 5 end
+	return os.clock() - bootStart >= 1
+end
+task.spawn(function()
+	while G.__NightHelperGen == myGen and not bootSettled() do task.wait(0.1) end
+	if G.__NightHelperGen == myGen then trace("BOOT attribute settled clock=%.2f nightActive=%s duskUntil=%s", Lighting.ClockTime, tostring(workspace:GetAttribute("NightSearchActive")), tostring(LP:GetAttribute("DuskDecisionUntil"))) end
+end)
+local function canLoadCharacter()
+	if state.forceLoad and os.clock() < (state.forceLoadUntil or 0) then return true end
+	state.forceLoad = false
+	if not state.hop then return true end
+	if not bootSettled() then return false end
+	local untilT = LP:GetAttribute("DuskDecisionUntil")
+	if type(untilT) == "number" and untilT > workspace:GetServerTimeNow() then return true end
+	return (Lighting.ClockTime >= 19 or Lighting.ClockTime < 5) and workspace:GetAttribute("NightSearchActive") == true
+end
+local SELF_PATH = "SAKIZU/SchoolCombat/SchoolCombatV2-v3.8.lua"
 local Q = [=====[if game.PlaceId ~= 87035032663611 then return end
 local Players = game:GetService("Players")
 local RS = game:GetService("ReplicatedStorage")
@@ -66,11 +125,15 @@ if G.__NightHelperCleanup then
 end
 G.__NightHelperGen = (G.__NightHelperGen or 0) + 1
 local myGen = G.__NightHelperGen
+local function trace(...) end
 local resumePlay = G.__SmartFarmResumePlay
 local resumeHop = G.__SmartFarmResumeHop
 G.__SmartFarmResumePlay = nil
 G.__SmartFarmResumeHop = nil
 G.__SmartFarmAuto = nil
+local queueExpiry = G.__SmartFarmQueueExpiry
+G.__SmartFarmQueueExpiry = nil
+if queueExpiry and os.time() > queueExpiry then resumePlay = false resumeHop = false end
 local savedCfg = {}
 pcall(function()
 	if isfile and readfile and isfile("SAKIZU/SchoolCombat/state.json") then
@@ -98,8 +161,63 @@ local function saveCfg()
 end
 state = { play = startPlay, loot = startPlay, sell = startPlay, crouch = startPlay, stay = startPlay, hop = startHop, slot = startSlot, bag = {},
 	session = nil, kind = nil, revealed = {}, takeFired = {}, visited = {}, busy = false, crouched = false, duskAnswered = 0,
-	currentKey = nil, sessionComplete = false, bagAtStart = 0, takeCount = 0, completePending = false, nothingLeft = false, cooldown = {}, sessionKey = nil, hopping = false, sellShownPrompt = nil, patrolShelter = false, patrolSheltering = false, selling = false, crouchTryAt = 0, sessionClosedPremature = false, pendingCloseAt = 0, sessionOpenedAt = 0 }
-local SELF_PATH = "SAKIZU/SchoolCombat/SchoolCombatV2-v3.3.lua"
+	currentKey = nil, sessionComplete = false, bagAtStart = 0, takeCount = 0, completePending = false, nothingLeft = false, cooldown = {}, sessionKey = nil, hopping = false, sellShownPrompt = nil, patrolShelter = false, patrolSheltering = false, selling = false, crouchTryAt = 0, sessionClosedPremature = false, pendingCloseAt = 0, sessionOpenedAt = 0, ceilingDanger = false, ceilingEvacuating = false, caughtLatch = false, emptyScans = 0, hopFailures = 0, hopBackoffUntil = 0, promptServiceDown = false, activityText = "Ready", queueFailures = 0, promptDownSince = 0, forceLoad = false, forceLoadUntil = 0, lootFailStreak = 0, profileReady = false, recentServers = {}, claimPendingSince = 0, sellRefireAt = 0 }
+
+local activityDeadline = os.clock() + 30
+local opEpoch = 0
+local recoveryLevel = 0
+local function setActivity(text, secs, internal)
+	state.activityText = text
+	activityDeadline = os.clock() + (secs or 30)
+	if not internal then recoveryLevel = 0 end
+end
+local function heartbeat(text, secs) setActivity(text, secs) end
+local function idleHeartbeat(text, secs) setActivity(text, math.max(15, secs or 30), true) end
+local function callTimeout(secs, fn, ...)
+	local args = { ... }
+	local done, ok, result, timedOut = false, false, nil, false
+	task.spawn(function()
+		local callOk, callResult = pcall(function() return fn(table.unpack(args)) end)
+		if timedOut then return end
+		ok, result, done = callOk, callResult, true
+	end)
+	local t0 = os.clock()
+	while not done and os.clock() - t0 < secs and G.__NightHelperGen == myGen do task.wait(0.05) end
+	if not done then timedOut = true return false, "timeout", true end
+	return ok, result, false
+end
+local function invokeTimeout(remote, secs, ...)
+	return callTimeout(secs, function(...) return remote:InvokeServer(...) end, ...)
+end
+local function clearStaleSession(reason)
+	if state.session == nil then return false end
+	trace("WATCHDOG clear session=%s kind=%s reason=%s age=%.1f", tostring(state.session), tostring(state.kind), tostring(reason), os.clock() - (state.sessionOpenedAt or os.clock()))
+	state.session = nil state.kind = nil state.sessionKey = nil
+	state.completePending = false state.sessionComplete = false
+	return true
+end
+local bootStart = os.clock()
+local function bootSettled()
+	if os.clock() - bootStart >= 5 then return true end
+	local active = workspace:GetAttribute("NightSearchActive")
+	if active == nil then return false end
+	if active == true then return Lighting.ClockTime >= 19 or Lighting.ClockTime < 5 end
+	return os.clock() - bootStart >= 1
+end
+task.spawn(function()
+	while G.__NightHelperGen == myGen and not bootSettled() do task.wait(0.1) end
+	if G.__NightHelperGen == myGen then trace("BOOT attribute settled clock=%.2f nightActive=%s duskUntil=%s", Lighting.ClockTime, tostring(workspace:GetAttribute("NightSearchActive")), tostring(LP:GetAttribute("DuskDecisionUntil"))) end
+end)
+local function canLoadCharacter()
+	if state.forceLoad and os.clock() < (state.forceLoadUntil or 0) then return true end
+	state.forceLoad = false
+	if not state.hop then return true end
+	if not bootSettled() then return false end
+	local untilT = LP:GetAttribute("DuskDecisionUntil")
+	if type(untilT) == "number" and untilT > workspace:GetServerTimeNow() then return true end
+	return (Lighting.ClockTime >= 19 or Lighting.ClockTime < 5) and workspace:GetAttribute("NightSearchActive") == true
+end
+local SELF_PATH = "SAKIZU/SchoolCombat/SchoolCombatV2-v3.8.lua"
 local Q = __QUINE_LITERAL__
 task.spawn(function()
 	if not writefile then return end
@@ -501,6 +619,8 @@ end
 slotBtnText()
 local _, hopRow = UI.toggle(rootFrame, "AUTO SERVER HOP", 120, state.hop, { scaleWidth = true, onChange = function(v)
 	state.hop = v saveCfg()
+	if not v and state.play and startOnboarding then task.spawn(startOnboarding) end
+	if v and doHop and not canLoadCharacter() then task.spawn(function() doHop() end) end
 end })
 local hopBtn = UI.button(rootFrame, 10, 152, 260, 24,
 	{ Size = UDim2.new(1, -20, 0, 24), Text = "HOP NOW" })
@@ -561,6 +681,7 @@ table.insert(conns, UIS.InputBegan:Connect(function(inp, processed)
 end))
 fitScale()
 table.insert(conns, gui:GetPropertyChangedSignal("AbsoluteSize"):Connect(fitScale))
+
 local nightFolder = RS:WaitForChild("NightSearch", 10)
 Event = nightFolder and nightFolder:WaitForChild("Event", 10) or nil
 local okArea, SchoolArea = pcall(function()
@@ -586,7 +707,12 @@ end
 local onboardingRunning = false
 startOnboarding = function()
 	if onboardingRunning or stopped or G.__NightHelperGen ~= myGen or not state.play then return end
+	if not canLoadCharacter() then
+		trace("TITLE hold character load clock=%.2f nightActive=%s hop=%s", Lighting.ClockTime, tostring(workspace:GetAttribute("NightSearchActive")), tostring(state.hop))
+		return
+	end
 	onboardingRunning = true
+	setActivity("Loading character", 45)
 	pcall(function()
 	local function hasRoot()
 		local c = LP.Character
@@ -595,15 +721,15 @@ startOnboarding = function()
 	local triedSelect = {}
 	local selectExhausted = false
 	for _ = 1, 6 do
-		if G.__NightHelperGen ~= myGen or not state.play then return end
-		if hasRoot() then return end
+		if G.__NightHelperGen ~= myGen or not state.play or not canLoadCharacter() then return end
+		if hasRoot() then state.profileReady = true return end
 		pcall(function()
 			local folder = RS:WaitForChild("CharacterOnboarding", 5)
 			if not folder then return end
 			local slotReq = folder:WaitForChild("AppearanceSlotRequest", 5)
 			local playReq = folder:WaitForChild("RequestPlay", 5)
 			if not slotReq or not playReq then return end
-			local stateRes = slotReq:InvokeServer("State", nil)
+			local _, stateRes = invokeTimeout(slotReq, 10, "State", nil)
 			if type(stateRes) ~= "table" or stateRes.Success ~= true or type(stateRes.Slots) ~= "table" then return end
 			local slots = stateRes.Slots
 			local function slotHas(idx)
@@ -625,21 +751,29 @@ startOnboarding = function()
 			local chosen = false
 			for _, pick in ipairs(candidates) do
 				if triedSelect[pick] then continue end
-				if G.__NightHelperGen ~= myGen or not state.play then return end
+				if G.__NightHelperGen ~= myGen or not state.play or not canLoadCharacter() then return end
 				triedSelect[pick] = true
-				local freshRes = slotReq:InvokeServer("State", nil)
+				local _, freshRes = invokeTimeout(slotReq, 10, "State", nil)
 				if type(freshRes) == "table" and freshRes.Success == true and type(freshRes.Slots) == "table" then
 					slots = freshRes.Slots
 					if not slotHas(pick) then continue end
 				end
-				if G.__NightHelperGen ~= myGen or not state.play then return end
-				local selRes = slotReq:InvokeServer("Select", pick)
+				if G.__NightHelperGen ~= myGen or not state.play or not canLoadCharacter() then return end
+				local _, selRes, selTimeout = invokeTimeout(slotReq, 10, "Select", pick)
+				if selTimeout then
+					for _ = 1, 3 do
+						task.wait(1)
+						local _, lateRes = invokeTimeout(slotReq, 10, "State", nil)
+						if type(lateRes) == "table" and lateRes.Success == true and tonumber(lateRes.ActiveSlot) == pick then selRes = { Success = true } break end
+					end
+					if type(selRes) ~= "table" or selRes.Success ~= true then return end
+				end
 				if type(selRes) ~= "table" or selRes.Success ~= true then continue end
 				task.wait(0.5)
-				if G.__NightHelperGen ~= myGen or not state.play then return end
-				local verifyRes = slotReq:InvokeServer("State", nil)
+				if G.__NightHelperGen ~= myGen or not state.play or not canLoadCharacter() then return end
+				local _, verifyRes = invokeTimeout(slotReq, 10, "State", nil)
 				local verifiedActive = type(verifyRes) == "table" and verifyRes.Success == true and tonumber(verifyRes.ActiveSlot) or nil
-				if verifiedActive and verifiedActive ~= pick then continue end
+				if verifiedActive ~= pick then continue end
 				chosen = true
 				break
 			end
@@ -651,14 +785,14 @@ startOnboarding = function()
 				if not anyUntried then selectExhausted = true end
 				return
 			end
-			if G.__NightHelperGen ~= myGen or not state.play then return end
+			if G.__NightHelperGen ~= myGen or not state.play or not canLoadCharacter() then return end
 			playReq:FireServer()
 		end)
-		if hasRoot() then return end
+		if hasRoot() then state.profileReady = true return end
 		if selectExhausted then return end
 		local t0 = os.clock()
-		while os.clock() - t0 < 5 and G.__NightHelperGen == myGen and state.play do
-			if hasRoot() then return end
+		while os.clock() - t0 < 5 and G.__NightHelperGen == myGen and state.play and canLoadCharacter() do
+			if hasRoot() then state.profileReady = true return end
 			task.wait(0.25)
 		end
 	end
@@ -666,6 +800,22 @@ startOnboarding = function()
 	onboardingRunning = false
 end
 if state.play then task.spawn(startOnboarding) end
+task.spawn(function()
+	local backoff = 5
+	while G.__NightHelperGen == myGen and not stopped do
+		task.wait(bootSettled() and backoff or 0.5)
+		if G.__NightHelperGen ~= myGen or stopped then return end
+		local c = LP.Character
+		if state.play and canLoadCharacter() and not onboardingRunning and not (c and c:FindFirstChild("HumanoidRootPart")) then
+			trace("TITLE periodic retry backoff=%d", backoff)
+			startOnboarding()
+			backoff = math.min(60, backoff * 2)
+		elseif (c and c:FindFirstChild("HumanoidRootPart")) or not canLoadCharacter() then
+			backoff = 5
+			if state.play and state.hop and not canLoadCharacter() then idleHeartbeat("Waiting for night server", math.max(15, (state.hopBackoffUntil or 0) - os.clock() + 15)) end
+		end
+	end
+end)
 local CONFIG_PATH = "SAKIZU/SchoolCombat/config.json"
 local CONFIG = nil
 local function cfgVec(v)
@@ -923,6 +1073,8 @@ table.insert(conns, Event.OnClientEvent:Connect(function(kind, a, b, c)
 		end
 		state.sessionKey = nil
 		task.delay(0.2, function() if state.session == sid then state.session = nil end end)
+	elseif kind == "Sold" or kind == "StoreError" then
+		if a == state.session or kind == "StoreError" then state.session = nil state.kind = nil end
 	elseif kind == "Notice" then
 		if tostring(a):find("Nothing left") then
 			state.nothingLeft = true
@@ -936,7 +1088,7 @@ table.insert(conns, Event.OnClientEvent:Connect(function(kind, a, b, c)
 				state.session = nil state.kind = nil
 			end
 		elseif state.session ~= nil then
-			if state.pendingCloseAt > 0 and state.sessionOpenedAt >= state.pendingCloseAt and os.clock() - state.pendingCloseAt < 2 then
+			if state.pendingCloseAt > 0 and state.sessionOpenedAt >= state.pendingCloseAt and os.clock() - state.sessionOpenedAt < 0.5 then
 				state.pendingCloseAt = 0
 			else
 				if not state.sessionComplete and state.kind ~= "Sell" then state.sessionClosedPremature = true end
@@ -944,6 +1096,8 @@ table.insert(conns, Event.OnClientEvent:Connect(function(kind, a, b, c)
 			end
 		end
 	elseif kind == "Caught" or kind == "BeginCatchFade" then
+		state.caughtLatch = true
+		trace("CAUGHT latch kind=%s", tostring(kind))
 		if state.session ~= nil and not state.sessionComplete then state.sessionClosedPremature = true end
 		state.session = nil state.kind = nil state.sessionKey = nil
 		releaseSessionPin()
@@ -1085,14 +1239,17 @@ local function sellAndWaitInner()
 				return true
 			end
 			if G.__NightHelperGen ~= myGen or not state.play then return false end
-			if patrolDue() then return false end
+			if patrolDue() or state.ceilingDanger then return false end
+			if state.kind == "Sell" and state.session ~= nil and os.clock() >= (state.sellRefireAt or 0) then state.sellRefireAt = os.clock() + 3 Event:FireServer("Sell", state.session, 0) end
 			task.wait(0.1)
 		end
 	end
 	return #state.bag == 0
 end
 local function sellAndWait()
+	setActivity("Selling", 45)
 	if #state.bag == 0 then return true end
+	if PPS.Enabled == false then state.promptServiceDown = true trace("PROMPT service disabled, sell skipped") return false end
 	if G.__NightHelperGen ~= myGen or not state.play then return false end
 	if state.selling then
 		local t0 = os.clock()
@@ -1220,7 +1377,7 @@ local function shelterPatrolInner()
 	local room = patrolInfo()
 	local pos = shelterPos(room)
 	if not pos then
-		crouchAtShelter(nil, room)
+		if not crouchAtShelter(nil, room) then local rr=root() if rr then settleTeleport(rr, CFrame.lookAt(Vector3.new(583.7,39.4,-189.4), Vector3.new(593.7,39.4,-189.4))) end end
 		local cleared = waitPatrolClear()
 		if cleared then
 			ensureStand()
@@ -1244,7 +1401,7 @@ local function shelterPatrolInner()
 			end
 		end
 	end
-	crouchAtShelter(pos, room)
+	if not crouchAtShelter(pos, room) then local rr=root() if rr then settleTeleport(rr, CFrame.lookAt(Vector3.new(583.7,39.4,-189.4), Vector3.new(593.7,39.4,-189.4))) end end
 	local cleared = waitPatrolClear()
 	if cleared then
 		ensureStand()
@@ -1256,17 +1413,21 @@ local function shelterPatrolInner()
 	return cleared and #state.bag < 5
 end
 local function shelterPatrol()
+	setActivity("Sheltering from patrol", 45)
 	if state.patrolSheltering then return false end
 	state.patrolSheltering = true
 	state.patrolShelter = false
 	local ok, result = pcall(shelterPatrolInner)
 	state.patrolSheltering = false
 	state.patrolShelter = false
+	restoreView()
 	if not ok then return false end
 	return result
 end
 local function waitShelterTime()
+	local waitT0 = os.clock()
 	while G.__NightHelperGen == myGen and state.play do
+		if os.clock() - waitT0 > 45 then trace("WATCHDOG patrol wait timeout, proceeding") setActivity("Patrol wait timeout", 20, true) return true end
 		local due, _, _, _, active = patrolDue()
 		if not active then return true end
 		if due or state.patrolShelter then return shelterPatrol() end
@@ -1296,6 +1457,89 @@ local function sellBagFull()
 	end
 	return true
 end
+
+local okCeil, CeilingPattern = pcall(function()
+	local m = nightFolder and nightFolder:WaitForChild("CeilingPattern", 5)
+	if not m then return nil end
+	return require(m)
+end)
+if not okCeil then CeilingPattern = nil end
+local function ceilingState()
+	if workspace:GetAttribute("NightSearchActive") ~= true then return nil end
+	if workspace:GetAttribute("PatrolRoom") ~= nil then return nil end
+	local raw = workspace:GetAttribute("CeilingWatch")
+	if type(raw) ~= "string" or raw == "" then return nil end
+	local ok, data = pcall(function() return Http:JSONDecode(raw) end)
+	if not ok or type(data) ~= "table" then return nil end
+	return data
+end
+local function ceilingDangerNow()
+	local data = ceilingState()
+	if not data then return false, nil end
+	if data.victim ~= nil and tonumber(data.victim) == LP.UserId then return true, data end
+	if data.drop ~= nil then return false, data end
+	if not CeilingPattern or type(CeilingPattern.Sites) ~= "table" then return false, data end
+	local site = CeilingPattern.Sites[tonumber(data.site) or 0]
+	local r = root()
+	if not site or not r or type(data.born) ~= "number" then return false, data end
+	if floorOf(r.Position) == nil or floorOf(r.Position) ~= site.floor then return false, data end
+	local age = workspace:GetServerTimeNow() - data.born
+	if age < 0 then age = 0 end
+	for _, ahead in ipairs({ 0, 0.5, 1.0 }) do
+		local ok, startPos, footPos = pcall(function() return CeilingPattern.beam(site, age + ahead) end)
+		if ok and typeof(startPos) == "Vector3" and typeof(footPos) == "Vector3" then
+			local radius = CeilingPattern.radius((footPos - startPos).Magnitude) + 3
+			local d = r.Position - footPos
+			d = Vector3.new(d.X, 0, d.Z)
+			if d.Magnitude <= radius then return true, data end
+		end
+	end
+	return false, data
+end
+local function ceilingEvacuate(data)
+	if state.ceilingEvacuating then return end
+	state.ceilingEvacuating = true
+	state.ceilingDanger = true
+	trace("CEILING danger site=%s born=%s victim=%s drop=%s", tostring(data and data.site), tostring(data and data.born), tostring(data and data.victim), tostring(data and data.drop))
+	local born = data and data.born
+	pcall(function()
+		abortSession(false)
+		releaseSessionPin()
+		local r = root()
+		if r and floorOf(r.Position) ~= nil then
+			local pos = clerkPos()
+			if true then
+				local stand = (sanePos(pos) and pos + Vector3.new(4.6, 1.1, -0.1)) or Vector3.new(583.7, 39.4, -189.4)
+				settleTeleport(r, CFrame.lookAt(stand, stand + Vector3.new(10, 0, 0)))
+				startCameraFollow(stand + Vector3.new(10, 0, 0))
+				trace("CEILING evacuate clerk stand")
+			end
+		end
+		local t0 = os.clock()
+		while G.__NightHelperGen == myGen and state.play and os.clock() - t0 < 15 do
+			local cur = ceilingState()
+			if not cur or cur.born ~= born then break end
+			local danger = ceilingDangerNow()
+			local rr = root()
+			if not danger and rr and floorOf(rr.Position) == nil then break end
+			task.wait(0.25)
+		end
+	end)
+	state.ceilingDanger = false
+	state.ceilingEvacuating = false
+	restoreView()
+	trace("CEILING clear bag=%d", #state.bag)
+	if #state.bag >= 5 and G.__NightHelperGen == myGen and state.play then sellAndWait() end
+end
+task.spawn(function()
+	while G.__NightHelperGen == myGen and not stopped do
+		task.wait(0.1)
+		if state.play and state.loot and not state.patrolSheltering and not state.ceilingEvacuating then
+			local danger, data = ceilingDangerNow()
+			if danger then ceilingEvacuate(data) end
+		end
+	end
+end)
 local function searchPrompts()
 	local out = {}
 	local ns = workspace:FindFirstChild("NightSearch")
@@ -1320,6 +1564,8 @@ local function waitSession(sessBefore, secs)
 	return sessionOpened(sessBefore)
 end
 local function pressPrompt(p, sessBefore)
+	if PPS.Enabled == false then state.promptServiceDown = true trace("PROMPT service disabled, press skipped") return false end
+	if state.ceilingDanger then return false end
 	if state.nothingLeft then return false end
 	releaseSessionPin()
 	local r = root()
@@ -1358,6 +1604,8 @@ local function tryOpen(p, setup)
 	return ok
 end
 local function openPrompt(p)
+	if PPS.Enabled == false then state.promptServiceDown = true trace("PROMPT service disabled, open skipped") return false end
+	if state.ceilingDanger then return false end
 	local part = p.Parent
 	if not (part and part:IsA("BasePart")) then return false end
 	forcePrompt(p)
@@ -1370,10 +1618,10 @@ local function openPrompt(p)
 		end)
 	end
 	if state.nothingLeft or G.__NightHelperGen ~= myGen or not state.loot then return false end
-	if patrolDue() then return false end
+	if patrolDue() or state.ceilingDanger then return false end
 	if sideAttempt(part.CFrame.LookVector * 3) then return true end
 	if state.nothingLeft or G.__NightHelperGen ~= myGen or not state.loot then return false end
-	if patrolDue() then return false end
+	if patrolDue() or state.ceilingDanger then return false end
 	local okTop = tryOpen(p, function()
 		local r = root()
 		LP.CameraMode = Enum.CameraMode.Classic
@@ -1386,22 +1634,24 @@ local function openPrompt(p)
 	end)
 	if okTop then return true end
 	if state.nothingLeft or G.__NightHelperGen ~= myGen or not state.loot then return false end
-	if patrolDue() then return false end
+	if patrolDue() or state.ceilingDanger then return false end
 	if sideAttempt(part.CFrame.RightVector * 3) then return true end
 	if state.nothingLeft or G.__NightHelperGen ~= myGen or not state.loot then return false end
-	if patrolDue() then return false end
+	if patrolDue() or state.ceilingDanger then return false end
 	if sideAttempt(-part.CFrame.RightVector * 3) then return true end
 	if state.nothingLeft or G.__NightHelperGen ~= myGen or not state.loot then return false end
 	return false
 end
 local function lootPromptInner(p, key)
+	local myEpoch = opEpoch
 	state.currentKey = key
 	state.sessionKey = nil
 	state.nothingLeft = false
 	local pRoom = roomOf(promptPos(p))
 	local outcome = "fail"
 	for _ = 1, 8 do
-		if not state.loot or G.__NightHelperGen ~= myGen then
+		setActivity("Looting", 60)
+		if not state.loot or G.__NightHelperGen ~= myGen or myEpoch ~= opEpoch or state.caughtLatch or LP:GetAttribute("NightCaught") == true then
 			outcome = "off"
 			break
 		end
@@ -1428,9 +1678,13 @@ local function lootPromptInner(p, key)
 		state.sessionComplete = false
 		state.nothingLeft = false
 		state.sessionClosedPremature = false
+		state.promptServiceDown = false
+		while state.ceilingDanger and state.loot and G.__NightHelperGen == myGen do idleHeartbeat("Avoiding ceiling keeper", 30) task.wait(0.25) end
 		if not openPrompt(p) then
 			if state.nothingLeft or state.visited[key] then
 				outcome = "done"
+			elseif state.promptServiceDown or state.ceilingDanger then
+				outcome = "patrol"
 			elseif state.patrolShelter or patrolDue() then
 				releaseSessionPin()
 				shelterPatrol()
@@ -1445,7 +1699,8 @@ local function lootPromptInner(p, key)
 			break
 		end
 		local waited = 0
-		while waited < 40 do
+		while waited < 26 do
+			setActivity("Looting", 60)
 			task.wait(0.25)
 			waited += 0.25
 			if sessionPin then
@@ -1457,6 +1712,7 @@ local function lootPromptInner(p, key)
 				if cur and cur == sessionPin.r then pinRoot(cur) end
 			end
 			if not state.loot or G.__NightHelperGen ~= myGen then break end
+			if state.ceilingDanger or myEpoch ~= opEpoch or state.caughtLatch or LP:GetAttribute("NightCaught") == true then break end
 			if patrolDue() then
 				state.patrolShelter = true
 				break
@@ -1479,7 +1735,7 @@ local function lootPromptInner(p, key)
 			outcome = "patrol"
 			break
 		end
-		if not state.loot or G.__NightHelperGen ~= myGen then
+		if not state.loot or G.__NightHelperGen ~= myGen or myEpoch ~= opEpoch or state.caughtLatch or LP:GetAttribute("NightCaught") == true then
 			outcome = "off"
 			break
 		end
@@ -1493,7 +1749,8 @@ local function lootPromptInner(p, key)
 		elseif state.sessionComplete then
 			outcome = "done"
 			break
-		elseif waited >= 40 then
+		elseif waited >= 26 then
+			clearStaleSession("loot timeout")
 			outcome = "timeout"
 			break
 		end
@@ -1509,6 +1766,7 @@ end
 local function lootPrompt(p, key)
 	local ok, result = pcall(lootPromptInner, p, key)
 	releaseSessionPin()
+	restoreView()
 	state.currentKey = nil
 	if not ok then
 		if state.loot and G.__NightHelperGen == myGen and not state.visited[key] then
@@ -1577,7 +1835,42 @@ task.spawn(function()
 		end
 	end
 end)
+
+local function waitCaughtRecovery()
+	if not state.caughtLatch and LP:GetAttribute("NightCaught") ~= true then return true end
+	trace("CAUGHT recovery wait")
+	releaseSessionPin()
+	local t0 = os.clock()
+	local lastPos, stable = nil, 0
+	while G.__NightHelperGen == myGen and state.play and os.clock() - t0 < 15 do
+		local r = root()
+		if LP:GetAttribute("NightCaught") ~= true and r then
+			if lastPos and (r.Position - lastPos).Magnitude < 0.5 then
+				stable += 1
+				if stable >= 2 then break end
+			else
+				stable = 0
+			end
+			lastPos = r.Position
+		else
+			stable = 0
+			lastPos = nil
+		end
+		task.wait(0.25)
+	end
+	state.caughtLatch = false
+	trace("CAUGHT recovery done root=%s", tostring(root() ~= nil))
+	return root() ~= nil
+end
 local function scanRound()
+	local myEpoch = opEpoch
+	setActivity("Looting", 60)
+	if onboardingRunning or not root() then idleHeartbeat("Waiting for character", 20) task.wait(1) return end
+	state.profileReady = true
+	if PPS.Enabled == false then state.promptServiceDown = true trace("PROMPT service disabled, scan skipped") idleHeartbeat("Prompt service down", 35) task.wait(2) return end
+	state.promptServiceDown = false
+	while state.ceilingDanger and state.loot and G.__NightHelperGen == myGen do idleHeartbeat("Avoiding ceiling keeper", 30) task.wait(0.25) end
+	if not waitCaughtRecovery() then return end
 	if not root() then
 		waitRoot(30)
 	end
@@ -1593,23 +1886,73 @@ local function scanRound()
 		return
 	end
 	local prompts = searchPrompts()
+	local eligible, nKeyed, nVisited, nCooldown, nDefer, nNoKey, minCooldownLeft = 0, 0, 0, 0, 0, 0, nil
 	for _, p in ipairs(prompts) do
+		setActivity("Looting", 60)
 		if not state.loot or G.__NightHelperGen ~= myGen then return end
 		if state.patrolShelter or patrolDue() then
 			shelterPatrol()
 			if patrolDue() then return end
 		end
 		local key = promptKey(p)
-		if key and not state.visited[key] and cooldownLeft(key) <= 0 then
-			local room, _, _, active = patrolInfo()
-			if not (active and roomOf(promptPos(p)) ~= room) then
-				if not lootPrompt(p, key) then return end
-				if #state.bag >= 5 and not sellBagFull() then return end
+		if not key then
+			nNoKey += 1
+		else
+			nKeyed += 1
+			if state.visited[key] then
+				nVisited += 1
+			else
+				local left = cooldownLeft(key)
+				if left > 0 then
+					nCooldown += 1
+					minCooldownLeft = minCooldownLeft and math.min(minCooldownLeft, left) or left
+				else
+					local room, _, _, active = patrolInfo()
+					if active and roomOf(promptPos(p)) ~= room then
+						nDefer += 1
+					else
+						eligible += 1
+						local bagBefore = #state.bag
+						if not lootPrompt(p, key) then return end
+						if #state.bag > bagBefore or state.visited[key] then state.lootFailStreak = 0 else state.lootFailStreak = (state.lootFailStreak or 0) + 1 end
+						if state.lootFailStreak >= 12 then trace("LOOT circuit breaker streak=%d", state.lootFailStreak) state.lootFailStreak = 0 if #state.bag > 0 then sellAndWait() end if state.hop and doHop then doHop(false, true) end return end
+						if myEpoch ~= opEpoch or state.caughtLatch then return end
+						if #state.bag >= 5 and not sellBagFull() then return end
+					end
+				end
 			end
 		end
 	end
 	if not state.loot or G.__NightHelperGen ~= myGen then return end
 	local _, _, _, active = patrolInfo()
+	if eligible > 0 then
+		state.emptyScans = 0
+	elseif not active and workspace:GetAttribute("NightSearchActive") == true and #prompts > 0 then
+		if #state.bag > 0 then
+			sellAndWait()
+		elseif nCooldown > 0 or nDefer > 0 or nNoKey > 0 or nVisited < nKeyed then
+			state.emptyScans = 0
+			trace("LOOT wait eligible=0 visited=%d/%d cooldown=%d minLeft=%.0f defer=%d noKey=%d", nVisited, nKeyed, nCooldown, minCooldownLeft or 0, nDefer, nNoKey)
+			idleHeartbeat("Waiting for loot", (minCooldownLeft or 0) + 15)
+			task.wait(1)
+			return
+		else
+			state.emptyScans += 1
+			trace("LOOT exhausted eligible=0 scans=%d prompts=%d visited=%d/%d", state.emptyScans, #prompts, nVisited, nKeyed)
+			if state.emptyScans >= 3 and state.hop and doHop then
+				local untilT = LP:GetAttribute("DuskDecisionUntil")
+				if not (type(untilT) == "number" and untilT > workspace:GetServerTimeNow()) then
+					state.emptyScans = 0
+					trace("LOOT exhausted hop early")
+					doHop(false, true)
+					return
+				end
+			end
+			idleHeartbeat("Loot exhausted", 20)
+			task.wait(1)
+			return
+		end
+	end
 	if active then
 		if #state.bag >= 5 then
 			sellBagFull()
@@ -1644,17 +1987,19 @@ local function queueSelf()
 	if replacements ~= 1 or #full <= #Q or not full:find(SELF_PATH, 1, true) then return false end
 	if not full:find(lb .. Q .. rb, 1, true) then return false end
 	local nl = string.char(10)
-	local prefix = "(getgenv and getgenv() or _G).__SmartFarmResumePlay = " .. tostring(state.play == true) .. nl .. "(getgenv and getgenv() or _G).__SmartFarmResumeHop = " .. tostring(state.hop == true) .. nl
+	local prefix = "(getgenv and getgenv() or _G).__SmartFarmQueueExpiry = " .. tostring(os.time() + 30) .. nl .. "(getgenv and getgenv() or _G).__SmartFarmResumePlay = " .. tostring(state.play == true) .. nl .. "(getgenv and getgenv() or _G).__SmartFarmResumeHop = " .. tostring(state.hop == true) .. nl
 	return pcall(function() queue(prefix .. full) end)
 end
 local function duskPending()
 	local untilT = LP:GetAttribute("DuskDecisionUntil")
 	return type(untilT) == "number" and untilT > workspace:GetServerTimeNow()
 end
-local function doHopInner(manual)
+local function doHopInner(manual, allowNight)
+	setActivity("Finding night server", 60)
 	local function hopAlive()
 		if G.__NightHelperGen ~= myGen or stopped then return false end
 		if not manual and (not state.hop or duskPending()) then return false end
+		if not manual and not allowNight and (isNight() or canLoadCharacter()) then return false end
 		return true
 	end
 	local candidates = {}
@@ -1663,44 +2008,68 @@ local function doHopInner(manual)
 		if not hopAlive() then return end
 		local url = "https://games.roblox.com/v1/games/" .. game.PlaceId .. "/servers/Public?sortOrder=Desc&limit=100"
 		if cursor then url = url .. "&cursor=" .. Http:UrlEncode(cursor) end
-		local ok, body = pcall(function() return game:HttpGet(url) end)
+		local ok, body = callTimeout(10, function() return game:HttpGet(url) end)
 		if not hopAlive() then return end
 		if not ok then break end
 		local ok2, data = pcall(function() return Http:JSONDecode(body) end)
 		if not ok2 or type(data) ~= "table" then break end
 		for _, s in ipairs(data.data or {}) do
-			if s.id and s.id ~= game.JobId and (tonumber(s.playing) or 999) < (tonumber(s.maxPlayers) or 0) then
+			if s.id and s.id ~= game.JobId and not state.recentServers[s.id] and (tonumber(s.playing) or 999) < (tonumber(s.maxPlayers) or 0) then
 				table.insert(candidates, s.id)
 			end
 		end
 		cursor = data.nextPageCursor
 		if not cursor or #candidates >= 20 then break end
 	end
-	if #candidates == 0 then return end
-	local target = candidates[math.random(#candidates)]
-	if not hopAlive() then return end
-	if not queueSelf() then
-		if not manual then
-			state.hop = false
-			saveCfg()
-		end
+	if #candidates == 0 then
+		state.hopFailures += 1
+		state.hopBackoffUntil = os.clock() + math.min(300, 15 * 2 ^ math.min(4, state.hopFailures - 1))
+		idleHeartbeat("Hop backoff", state.hopBackoffUntil - os.clock() + 15)
+		trace("HOP no candidates failures=%d", state.hopFailures)
 		return
 	end
+	local target = candidates[math.random(#candidates)]
+	state.recentServers[game.JobId] = true state.recentServers[target] = true
+	if not manual and not allowNight and (isNight() or canLoadCharacter()) then trace("HOP abort before queue server suitable clock=%.2f nightActive=%s", Lighting.ClockTime, tostring(workspace:GetAttribute("NightSearchActive"))) return end
 	if not hopAlive() then return end
+	if not queueSelf() then
+		state.queueFailures = (state.queueFailures or 0) + 1
+		if state.queueFailures >= 3 then
+			state.forceLoad = true state.forceLoadUntil = os.clock() + 120
+			setActivity("Queue failed, loading character", 30, true)
+			if state.play and startOnboarding then task.spawn(startOnboarding) end
+		end
+		state.hopFailures += 1
+		state.hopBackoffUntil = os.clock() + math.min(300, 15 * 2 ^ math.min(4, state.hopFailures - 1))
+		idleHeartbeat("Hop backoff", state.hopBackoffUntil - os.clock() + 15)
+		trace("HOP queue failed failures=%d hop stays=%s", state.hopFailures, tostring(state.hop))
+		return
+	end
+	if not manual and not allowNight and (isNight() or canLoadCharacter()) then trace("HOP abort before teleport server suitable clock=%.2f nightActive=%s", Lighting.ClockTime, tostring(workspace:GetAttribute("NightSearchActive"))) return end
+	if not hopAlive() then return end
+	restoreView()
+	state.hopFailures = 0
+	state.queueFailures = 0
+	setActivity("Teleporting", 30)
 	TS:TeleportToPlaceInstance(game.PlaceId, target, LP)
 	task.wait(15)
 end
-doHop = function(manual)
+doHop = function(manual, allowNight)
 	if state.hopping or stopped then return end
 	if not manual and not state.hop then return end
+	if not manual and not allowNight and not bootSettled() then trace("HOP hold boot attribute settle") return end
+	if not manual and os.clock() < (state.hopBackoffUntil or 0) then return end
 	state.hopping = true
-	pcall(doHopInner, manual)
+	pcall(doHopInner, manual, allowNight)
 	state.hopping = false
 end
 task.spawn(function()
 	while G.__NightHelperGen == myGen do
-		task.wait(5)
-		if state.hop and not isNight() and not duskPending() then doHop() end
+		if state.hop and bootSettled() and not isNight() and not duskPending() then
+			if os.clock() < (state.hopBackoffUntil or 0) then idleHeartbeat("Hop backoff", state.hopBackoffUntil - os.clock() + 15) end
+			doHop()
+		end
+		task.wait(bootSettled() and 5 or 0.5)
 	end
 end)
 task.spawn(function()
@@ -1708,24 +2077,36 @@ task.spawn(function()
 	local phoneFolder = RS:WaitForChild("PhoneSystem", 10)
 	local PR = phoneFolder and phoneFolder:WaitForChild("ProgressRequest", 10) or nil
 	if not PR or G.__NightHelperGen ~= myGen then return end
-	local function claimDay()
-		return math.floor((workspace:GetServerTimeNow() - 28800) / 86400)
+	local okPacific, PacificTime = pcall(function() return require(RS:WaitForChild("PersonalInfoSystem", 5):WaitForChild("PacificTime", 5)) end)
+	if not okPacific then PacificTime = nil end
+	local okOnlineClock, OnlineRewardClock = pcall(function() return require(RS:WaitForChild("PhoneSystem", 5):WaitForChild("OnlineRewardClock", 5)) end)
+	if not okOnlineClock then OnlineRewardClock = nil end
+	local function claimDay(id)
+		local now = workspace:GetServerTimeNow()
+		local ok, day = pcall(function()
+			if id == "Online" and OnlineRewardClock then return OnlineRewardClock.Day(now) end
+			if PacificTime then return PacificTime.Day(now) end
+			return math.floor((now - 28800) / 86400)
+		end)
+		return ok and day or math.floor((now - 28800) / 86400)
 	end
 	local function canTry(id)
 		local f = failed[id]
 		if not f then return true end
-		if f.day ~= claimDay() then failed[id] = nil return true end
+		if f.day ~= claimDay(id) then failed[id] = nil return true end
 		return os.clock() >= f.retryAt
 	end
 	local function markFailed(id, delay)
-		failed[id] = { day = claimDay(), retryAt = os.clock() + delay }
+		failed[id] = { day = claimDay(id), retryAt = os.clock() + delay }
 	end
 	local function tryClaim(id)
 		if G.__NightHelperGen ~= myGen or not state.play or not canTry(id) then return end
-		local ok, res = pcall(function() return PR:InvokeServer("Claim", id) end)
+		local ok, res = invokeTimeout(PR, 10, "Claim", id)
 		if G.__NightHelperGen ~= myGen then return end
 		if ok and type(res) == "table" and res.Success == true then
 			failed[id] = nil
+		elseif ok and type(res) == "table" and res.PendingClaim then
+			markFailed(id, 10)
 		elseif not ok then
 			markFailed(id, 120)
 		else
@@ -1735,21 +2116,106 @@ task.spawn(function()
 	while G.__NightHelperGen == myGen and not stopped do
 		if state.play then
 			pcall(function()
-				local ok, data = pcall(function() return PR:InvokeServer("Get") end)
+				local ok, data = invokeTimeout(PR, 10, "Get")
 				if G.__NightHelperGen ~= myGen or not state.play then return end
 				if not ok or type(data) ~= "table" or type(data.Data) ~= "table" or type(data.Data.Tasks) ~= "table" then return end
 				local T = data.Data.Tasks
 				local completed = type(T.Completed) == "table" and T.Completed or {}
 				local claimed = type(T.Claimed) == "table" and T.Claimed or {}
-				for _, id in ipairs({ "NewPlayer", "Haircut", "Tidy", "Clothes", "Class", "Sandbag", "Knockouts" }) do
-					if completed[id] == true and claimed[id] ~= true then tryClaim(id) end
+				local now = workspace:GetServerTimeNow()
+				local pending = type(data.PendingClaim) == "string" and data.PendingClaim or nil
+				if pending and pending ~= "" and not (state.claimPendingSince > 0 and os.clock() - state.claimPendingSince > 180) then
+					if state.claimPendingSince == 0 then state.claimPendingSince = os.clock() end
+					trace("CLAIM pending=%s", pending)
+					tryClaim(pending)
+					if os.clock() - state.claimPendingSince > 180 then pending = nil end
+				else
+					state.claimPendingSince = 0
+					for _, id in ipairs({ "NewPlayer", "Haircut", "Tidy", "Clothes", "Class", "Sandbag", "Knockouts" }) do
+						local dailyOk = true
+						if id == "Class" or id == "Knockouts" then
+							local okDay, day = pcall(function() return PacificTime and PacificTime.Day(now) or nil end)
+							dailyOk = (not PacificTime) or (okDay and day ~= nil and T.RealDailyDay == day)
+						end
+						if dailyOk and completed[id] == true and claimed[id] ~= true then tryClaim(id) end
+					end
 				end
 				local onlineRewards = tonumber(T.OnlineRewards)
-				if onlineRewards and onlineRewards > 0 and T.OnlineClaimed ~= true then tryClaim("Online") end
+				local okOnlineDay, onlineDay = pcall(function() return OnlineRewardClock and OnlineRewardClock.Day(now) or nil end)
+				if not pending and okOnlineDay and onlineDay ~= nil and T.OnlineDay == onlineDay and onlineRewards and onlineRewards > 0 and T.OnlineClaimed ~= true then tryClaim("Online") end
 			end)
 			task.wait(60)
 		else
 			task.wait(5)
+		end
+	end
+end)
+
+table.insert(conns, TS.TeleportInitFailed:Connect(function(player, result, message)
+	if player ~= LP or G.__NightHelperGen ~= myGen or not state.hopping then return end
+	state.hopFailures = (state.hopFailures or 0) + 1
+	state.hopBackoffUntil = os.clock() + math.min(120, 10 * state.hopFailures)
+	idleHeartbeat("Teleport failed, retrying", state.hopBackoffUntil - os.clock() + 30)
+	trace("WATCHDOG TeleportInitFailed result=%s message=%s failures=%d", tostring(result), tostring(message), state.hopFailures)
+end))
+task.spawn(function()
+	while G.__NightHelperGen == myGen and not stopped do
+		task.wait(1)
+		if PPS.Enabled == false then
+			if not state.promptDownSince or state.promptDownSince == 0 then state.promptDownSince = os.clock() end
+			if state.play and state.hop and os.clock() - state.promptDownSince > 60 and doHop then
+				state.promptDownSince = os.clock()
+				setActivity("Prompt service down, hopping", 45, true)
+				trace("WATCHDOG PromptService down >30s bag full, hop")
+				task.spawn(function() doHop(true, true) end)
+			end
+		else
+			state.promptDownSince = 0
+		end
+		if state.session ~= nil and state.sessionOpenedAt > 0 and os.clock() - state.sessionOpenedAt > 26 then
+			clearStaleSession("age>45")
+			setActivity("Recovering stale session", 20, true)
+		end
+		if state.forceLoad and (root() or isNight()) then state.forceLoad = false state.forceLoadUntil = 0 end
+		local idleUntil = 0
+		if not bootSettled() then idleUntil = math.max(idleUntil, bootStart + 20) end
+		if (state.hopBackoffUntil or 0) > os.clock() then idleUntil = math.max(idleUntil, state.hopBackoffUntil + 15) end
+		if state.hop and not state.hopping and not isNight() and not duskPending() and not canLoadCharacter() then idleUntil = math.max(idleUntil, os.clock() + 30) end
+		if state.patrolSheltering or state.ceilingEvacuating or state.ceilingDanger or state.caughtLatch then idleUntil = math.max(idleUntil, os.clock() + 30) end
+		if state.promptServiceDown and state.promptDownSince > 0 and os.clock() - state.promptDownSince < 60 then idleUntil = math.max(idleUntil, os.clock() + 30) end
+		if #state.bag >= 5 and os.clock() - sellFailAt < 15 then idleUntil = math.max(idleUntil, sellFailAt + 30) end
+		if idleUntil > os.clock() then
+			activityDeadline = math.max(activityDeadline, idleUntil)
+			recoveryLevel = 0
+		elseif state.play and os.clock() > activityDeadline then
+			local threadAlive = state.busy or state.selling or state.hopping or onboardingRunning or state.patrolSheltering or state.ceilingEvacuating
+			recoveryLevel += 1
+			trace("WATCHDOG activity deadline level=%d text=%s busy=%s selling=%s hopping=%s session=%s", recoveryLevel, tostring(state.activityText), tostring(state.busy), tostring(state.selling), tostring(state.hopping), tostring(state.session))
+			if recoveryLevel == 1 then
+				if state.session ~= nil and state.sessionOpenedAt > 0 and os.clock() - state.sessionOpenedAt > 26 then clearStaleSession("watchdog") end
+				setActivity("Recovering, retrying", 20, true)
+			elseif recoveryLevel == 2 then
+				if threadAlive then
+					setActivity("Waiting for active task", 30, true)
+				else
+					if state.session ~= nil and state.sessionOpenedAt > 0 and os.clock() - state.sessionOpenedAt > 26 then clearStaleSession("watchdog2") end
+					setActivity("Recovering, hopping", 45, true)
+					if state.hop and state.play and not duskPending() and doHop then task.spawn(function() doHop(false, true) end) end
+				end
+			else
+				local c = LP.Character
+				if threadAlive then
+					opEpoch += 1 clearStaleSession("watchdog epoch") state.busy = false state.selling = false state.hopping = false restoreView() setActivity("Recovering, epoch reset", 20, true) recoveryLevel = 0
+				elseif (c and c:FindFirstChild("HumanoidRootPart")) then
+					setActivity("Waiting for active task", 30, true)
+					recoveryLevel = 2
+				else
+					state.forceLoad = true state.forceLoadUntil = os.clock() + 120
+					setActivity("Fallback loading character", 30, true)
+					if state.play and startOnboarding then task.spawn(startOnboarding) end
+					recoveryLevel = 0
+				end
+			end
 		end
 	end
 end)
@@ -2155,6 +2621,8 @@ end
 slotBtnText()
 local _, hopRow = UI.toggle(rootFrame, "AUTO SERVER HOP", 120, state.hop, { scaleWidth = true, onChange = function(v)
 	state.hop = v saveCfg()
+	if not v and state.play and startOnboarding then task.spawn(startOnboarding) end
+	if v and doHop and not canLoadCharacter() then task.spawn(function() doHop() end) end
 end })
 local hopBtn = UI.button(rootFrame, 10, 152, 260, 24,
 	{ Size = UDim2.new(1, -20, 0, 24), Text = "HOP NOW" })
@@ -2215,6 +2683,7 @@ table.insert(conns, UIS.InputBegan:Connect(function(inp, processed)
 end))
 fitScale()
 table.insert(conns, gui:GetPropertyChangedSignal("AbsoluteSize"):Connect(fitScale))
+
 local nightFolder = RS:WaitForChild("NightSearch", 10)
 Event = nightFolder and nightFolder:WaitForChild("Event", 10) or nil
 local okArea, SchoolArea = pcall(function()
@@ -2240,7 +2709,12 @@ end
 local onboardingRunning = false
 startOnboarding = function()
 	if onboardingRunning or stopped or G.__NightHelperGen ~= myGen or not state.play then return end
+	if not canLoadCharacter() then
+		trace("TITLE hold character load clock=%.2f nightActive=%s hop=%s", Lighting.ClockTime, tostring(workspace:GetAttribute("NightSearchActive")), tostring(state.hop))
+		return
+	end
 	onboardingRunning = true
+	setActivity("Loading character", 45)
 	pcall(function()
 	local function hasRoot()
 		local c = LP.Character
@@ -2249,15 +2723,15 @@ startOnboarding = function()
 	local triedSelect = {}
 	local selectExhausted = false
 	for _ = 1, 6 do
-		if G.__NightHelperGen ~= myGen or not state.play then return end
-		if hasRoot() then return end
+		if G.__NightHelperGen ~= myGen or not state.play or not canLoadCharacter() then return end
+		if hasRoot() then state.profileReady = true return end
 		pcall(function()
 			local folder = RS:WaitForChild("CharacterOnboarding", 5)
 			if not folder then return end
 			local slotReq = folder:WaitForChild("AppearanceSlotRequest", 5)
 			local playReq = folder:WaitForChild("RequestPlay", 5)
 			if not slotReq or not playReq then return end
-			local stateRes = slotReq:InvokeServer("State", nil)
+			local _, stateRes = invokeTimeout(slotReq, 10, "State", nil)
 			if type(stateRes) ~= "table" or stateRes.Success ~= true or type(stateRes.Slots) ~= "table" then return end
 			local slots = stateRes.Slots
 			local function slotHas(idx)
@@ -2279,21 +2753,29 @@ startOnboarding = function()
 			local chosen = false
 			for _, pick in ipairs(candidates) do
 				if triedSelect[pick] then continue end
-				if G.__NightHelperGen ~= myGen or not state.play then return end
+				if G.__NightHelperGen ~= myGen or not state.play or not canLoadCharacter() then return end
 				triedSelect[pick] = true
-				local freshRes = slotReq:InvokeServer("State", nil)
+				local _, freshRes = invokeTimeout(slotReq, 10, "State", nil)
 				if type(freshRes) == "table" and freshRes.Success == true and type(freshRes.Slots) == "table" then
 					slots = freshRes.Slots
 					if not slotHas(pick) then continue end
 				end
-				if G.__NightHelperGen ~= myGen or not state.play then return end
-				local selRes = slotReq:InvokeServer("Select", pick)
+				if G.__NightHelperGen ~= myGen or not state.play or not canLoadCharacter() then return end
+				local _, selRes, selTimeout = invokeTimeout(slotReq, 10, "Select", pick)
+				if selTimeout then
+					for _ = 1, 3 do
+						task.wait(1)
+						local _, lateRes = invokeTimeout(slotReq, 10, "State", nil)
+						if type(lateRes) == "table" and lateRes.Success == true and tonumber(lateRes.ActiveSlot) == pick then selRes = { Success = true } break end
+					end
+					if type(selRes) ~= "table" or selRes.Success ~= true then return end
+				end
 				if type(selRes) ~= "table" or selRes.Success ~= true then continue end
 				task.wait(0.5)
-				if G.__NightHelperGen ~= myGen or not state.play then return end
-				local verifyRes = slotReq:InvokeServer("State", nil)
+				if G.__NightHelperGen ~= myGen or not state.play or not canLoadCharacter() then return end
+				local _, verifyRes = invokeTimeout(slotReq, 10, "State", nil)
 				local verifiedActive = type(verifyRes) == "table" and verifyRes.Success == true and tonumber(verifyRes.ActiveSlot) or nil
-				if verifiedActive and verifiedActive ~= pick then continue end
+				if verifiedActive ~= pick then continue end
 				chosen = true
 				break
 			end
@@ -2305,14 +2787,14 @@ startOnboarding = function()
 				if not anyUntried then selectExhausted = true end
 				return
 			end
-			if G.__NightHelperGen ~= myGen or not state.play then return end
+			if G.__NightHelperGen ~= myGen or not state.play or not canLoadCharacter() then return end
 			playReq:FireServer()
 		end)
-		if hasRoot() then return end
+		if hasRoot() then state.profileReady = true return end
 		if selectExhausted then return end
 		local t0 = os.clock()
-		while os.clock() - t0 < 5 and G.__NightHelperGen == myGen and state.play do
-			if hasRoot() then return end
+		while os.clock() - t0 < 5 and G.__NightHelperGen == myGen and state.play and canLoadCharacter() do
+			if hasRoot() then state.profileReady = true return end
 			task.wait(0.25)
 		end
 	end
@@ -2320,6 +2802,22 @@ startOnboarding = function()
 	onboardingRunning = false
 end
 if state.play then task.spawn(startOnboarding) end
+task.spawn(function()
+	local backoff = 5
+	while G.__NightHelperGen == myGen and not stopped do
+		task.wait(bootSettled() and backoff or 0.5)
+		if G.__NightHelperGen ~= myGen or stopped then return end
+		local c = LP.Character
+		if state.play and canLoadCharacter() and not onboardingRunning and not (c and c:FindFirstChild("HumanoidRootPart")) then
+			trace("TITLE periodic retry backoff=%d", backoff)
+			startOnboarding()
+			backoff = math.min(60, backoff * 2)
+		elseif (c and c:FindFirstChild("HumanoidRootPart")) or not canLoadCharacter() then
+			backoff = 5
+			if state.play and state.hop and not canLoadCharacter() then idleHeartbeat("Waiting for night server", math.max(15, (state.hopBackoffUntil or 0) - os.clock() + 15)) end
+		end
+	end
+end)
 local CONFIG_PATH = "SAKIZU/SchoolCombat/config.json"
 local CONFIG = nil
 local function cfgVec(v)
@@ -2577,6 +3075,8 @@ table.insert(conns, Event.OnClientEvent:Connect(function(kind, a, b, c)
 		end
 		state.sessionKey = nil
 		task.delay(0.2, function() if state.session == sid then state.session = nil end end)
+	elseif kind == "Sold" or kind == "StoreError" then
+		if a == state.session or kind == "StoreError" then state.session = nil state.kind = nil end
 	elseif kind == "Notice" then
 		if tostring(a):find("Nothing left") then
 			state.nothingLeft = true
@@ -2590,7 +3090,7 @@ table.insert(conns, Event.OnClientEvent:Connect(function(kind, a, b, c)
 				state.session = nil state.kind = nil
 			end
 		elseif state.session ~= nil then
-			if state.pendingCloseAt > 0 and state.sessionOpenedAt >= state.pendingCloseAt and os.clock() - state.pendingCloseAt < 2 then
+			if state.pendingCloseAt > 0 and state.sessionOpenedAt >= state.pendingCloseAt and os.clock() - state.sessionOpenedAt < 0.5 then
 				state.pendingCloseAt = 0
 			else
 				if not state.sessionComplete and state.kind ~= "Sell" then state.sessionClosedPremature = true end
@@ -2598,6 +3098,8 @@ table.insert(conns, Event.OnClientEvent:Connect(function(kind, a, b, c)
 			end
 		end
 	elseif kind == "Caught" or kind == "BeginCatchFade" then
+		state.caughtLatch = true
+		trace("CAUGHT latch kind=%s", tostring(kind))
 		if state.session ~= nil and not state.sessionComplete then state.sessionClosedPremature = true end
 		state.session = nil state.kind = nil state.sessionKey = nil
 		releaseSessionPin()
@@ -2739,14 +3241,17 @@ local function sellAndWaitInner()
 				return true
 			end
 			if G.__NightHelperGen ~= myGen or not state.play then return false end
-			if patrolDue() then return false end
+			if patrolDue() or state.ceilingDanger then return false end
+			if state.kind == "Sell" and state.session ~= nil and os.clock() >= (state.sellRefireAt or 0) then state.sellRefireAt = os.clock() + 3 Event:FireServer("Sell", state.session, 0) end
 			task.wait(0.1)
 		end
 	end
 	return #state.bag == 0
 end
 local function sellAndWait()
+	setActivity("Selling", 45)
 	if #state.bag == 0 then return true end
+	if PPS.Enabled == false then state.promptServiceDown = true trace("PROMPT service disabled, sell skipped") return false end
 	if G.__NightHelperGen ~= myGen or not state.play then return false end
 	if state.selling then
 		local t0 = os.clock()
@@ -2874,7 +3379,7 @@ local function shelterPatrolInner()
 	local room = patrolInfo()
 	local pos = shelterPos(room)
 	if not pos then
-		crouchAtShelter(nil, room)
+		if not crouchAtShelter(nil, room) then local rr=root() if rr then settleTeleport(rr, CFrame.lookAt(Vector3.new(583.7,39.4,-189.4), Vector3.new(593.7,39.4,-189.4))) end end
 		local cleared = waitPatrolClear()
 		if cleared then
 			ensureStand()
@@ -2898,7 +3403,7 @@ local function shelterPatrolInner()
 			end
 		end
 	end
-	crouchAtShelter(pos, room)
+	if not crouchAtShelter(pos, room) then local rr=root() if rr then settleTeleport(rr, CFrame.lookAt(Vector3.new(583.7,39.4,-189.4), Vector3.new(593.7,39.4,-189.4))) end end
 	local cleared = waitPatrolClear()
 	if cleared then
 		ensureStand()
@@ -2910,17 +3415,21 @@ local function shelterPatrolInner()
 	return cleared and #state.bag < 5
 end
 local function shelterPatrol()
+	setActivity("Sheltering from patrol", 45)
 	if state.patrolSheltering then return false end
 	state.patrolSheltering = true
 	state.patrolShelter = false
 	local ok, result = pcall(shelterPatrolInner)
 	state.patrolSheltering = false
 	state.patrolShelter = false
+	restoreView()
 	if not ok then return false end
 	return result
 end
 local function waitShelterTime()
+	local waitT0 = os.clock()
 	while G.__NightHelperGen == myGen and state.play do
+		if os.clock() - waitT0 > 45 then trace("WATCHDOG patrol wait timeout, proceeding") setActivity("Patrol wait timeout", 20, true) return true end
 		local due, _, _, _, active = patrolDue()
 		if not active then return true end
 		if due or state.patrolShelter then return shelterPatrol() end
@@ -2950,6 +3459,89 @@ local function sellBagFull()
 	end
 	return true
 end
+
+local okCeil, CeilingPattern = pcall(function()
+	local m = nightFolder and nightFolder:WaitForChild("CeilingPattern", 5)
+	if not m then return nil end
+	return require(m)
+end)
+if not okCeil then CeilingPattern = nil end
+local function ceilingState()
+	if workspace:GetAttribute("NightSearchActive") ~= true then return nil end
+	if workspace:GetAttribute("PatrolRoom") ~= nil then return nil end
+	local raw = workspace:GetAttribute("CeilingWatch")
+	if type(raw) ~= "string" or raw == "" then return nil end
+	local ok, data = pcall(function() return Http:JSONDecode(raw) end)
+	if not ok or type(data) ~= "table" then return nil end
+	return data
+end
+local function ceilingDangerNow()
+	local data = ceilingState()
+	if not data then return false, nil end
+	if data.victim ~= nil and tonumber(data.victim) == LP.UserId then return true, data end
+	if data.drop ~= nil then return false, data end
+	if not CeilingPattern or type(CeilingPattern.Sites) ~= "table" then return false, data end
+	local site = CeilingPattern.Sites[tonumber(data.site) or 0]
+	local r = root()
+	if not site or not r or type(data.born) ~= "number" then return false, data end
+	if floorOf(r.Position) == nil or floorOf(r.Position) ~= site.floor then return false, data end
+	local age = workspace:GetServerTimeNow() - data.born
+	if age < 0 then age = 0 end
+	for _, ahead in ipairs({ 0, 0.5, 1.0 }) do
+		local ok, startPos, footPos = pcall(function() return CeilingPattern.beam(site, age + ahead) end)
+		if ok and typeof(startPos) == "Vector3" and typeof(footPos) == "Vector3" then
+			local radius = CeilingPattern.radius((footPos - startPos).Magnitude) + 3
+			local d = r.Position - footPos
+			d = Vector3.new(d.X, 0, d.Z)
+			if d.Magnitude <= radius then return true, data end
+		end
+	end
+	return false, data
+end
+local function ceilingEvacuate(data)
+	if state.ceilingEvacuating then return end
+	state.ceilingEvacuating = true
+	state.ceilingDanger = true
+	trace("CEILING danger site=%s born=%s victim=%s drop=%s", tostring(data and data.site), tostring(data and data.born), tostring(data and data.victim), tostring(data and data.drop))
+	local born = data and data.born
+	pcall(function()
+		abortSession(false)
+		releaseSessionPin()
+		local r = root()
+		if r and floorOf(r.Position) ~= nil then
+			local pos = clerkPos()
+			if true then
+				local stand = (sanePos(pos) and pos + Vector3.new(4.6, 1.1, -0.1)) or Vector3.new(583.7, 39.4, -189.4)
+				settleTeleport(r, CFrame.lookAt(stand, stand + Vector3.new(10, 0, 0)))
+				startCameraFollow(stand + Vector3.new(10, 0, 0))
+				trace("CEILING evacuate clerk stand")
+			end
+		end
+		local t0 = os.clock()
+		while G.__NightHelperGen == myGen and state.play and os.clock() - t0 < 15 do
+			local cur = ceilingState()
+			if not cur or cur.born ~= born then break end
+			local danger = ceilingDangerNow()
+			local rr = root()
+			if not danger and rr and floorOf(rr.Position) == nil then break end
+			task.wait(0.25)
+		end
+	end)
+	state.ceilingDanger = false
+	state.ceilingEvacuating = false
+	restoreView()
+	trace("CEILING clear bag=%d", #state.bag)
+	if #state.bag >= 5 and G.__NightHelperGen == myGen and state.play then sellAndWait() end
+end
+task.spawn(function()
+	while G.__NightHelperGen == myGen and not stopped do
+		task.wait(0.1)
+		if state.play and state.loot and not state.patrolSheltering and not state.ceilingEvacuating then
+			local danger, data = ceilingDangerNow()
+			if danger then ceilingEvacuate(data) end
+		end
+	end
+end)
 local function searchPrompts()
 	local out = {}
 	local ns = workspace:FindFirstChild("NightSearch")
@@ -2974,6 +3566,8 @@ local function waitSession(sessBefore, secs)
 	return sessionOpened(sessBefore)
 end
 local function pressPrompt(p, sessBefore)
+	if PPS.Enabled == false then state.promptServiceDown = true trace("PROMPT service disabled, press skipped") return false end
+	if state.ceilingDanger then return false end
 	if state.nothingLeft then return false end
 	releaseSessionPin()
 	local r = root()
@@ -3012,6 +3606,8 @@ local function tryOpen(p, setup)
 	return ok
 end
 local function openPrompt(p)
+	if PPS.Enabled == false then state.promptServiceDown = true trace("PROMPT service disabled, open skipped") return false end
+	if state.ceilingDanger then return false end
 	local part = p.Parent
 	if not (part and part:IsA("BasePart")) then return false end
 	forcePrompt(p)
@@ -3024,10 +3620,10 @@ local function openPrompt(p)
 		end)
 	end
 	if state.nothingLeft or G.__NightHelperGen ~= myGen or not state.loot then return false end
-	if patrolDue() then return false end
+	if patrolDue() or state.ceilingDanger then return false end
 	if sideAttempt(part.CFrame.LookVector * 3) then return true end
 	if state.nothingLeft or G.__NightHelperGen ~= myGen or not state.loot then return false end
-	if patrolDue() then return false end
+	if patrolDue() or state.ceilingDanger then return false end
 	local okTop = tryOpen(p, function()
 		local r = root()
 		LP.CameraMode = Enum.CameraMode.Classic
@@ -3040,22 +3636,24 @@ local function openPrompt(p)
 	end)
 	if okTop then return true end
 	if state.nothingLeft or G.__NightHelperGen ~= myGen or not state.loot then return false end
-	if patrolDue() then return false end
+	if patrolDue() or state.ceilingDanger then return false end
 	if sideAttempt(part.CFrame.RightVector * 3) then return true end
 	if state.nothingLeft or G.__NightHelperGen ~= myGen or not state.loot then return false end
-	if patrolDue() then return false end
+	if patrolDue() or state.ceilingDanger then return false end
 	if sideAttempt(-part.CFrame.RightVector * 3) then return true end
 	if state.nothingLeft or G.__NightHelperGen ~= myGen or not state.loot then return false end
 	return false
 end
 local function lootPromptInner(p, key)
+	local myEpoch = opEpoch
 	state.currentKey = key
 	state.sessionKey = nil
 	state.nothingLeft = false
 	local pRoom = roomOf(promptPos(p))
 	local outcome = "fail"
 	for _ = 1, 8 do
-		if not state.loot or G.__NightHelperGen ~= myGen then
+		setActivity("Looting", 60)
+		if not state.loot or G.__NightHelperGen ~= myGen or myEpoch ~= opEpoch or state.caughtLatch or LP:GetAttribute("NightCaught") == true then
 			outcome = "off"
 			break
 		end
@@ -3082,9 +3680,13 @@ local function lootPromptInner(p, key)
 		state.sessionComplete = false
 		state.nothingLeft = false
 		state.sessionClosedPremature = false
+		state.promptServiceDown = false
+		while state.ceilingDanger and state.loot and G.__NightHelperGen == myGen do idleHeartbeat("Avoiding ceiling keeper", 30) task.wait(0.25) end
 		if not openPrompt(p) then
 			if state.nothingLeft or state.visited[key] then
 				outcome = "done"
+			elseif state.promptServiceDown or state.ceilingDanger then
+				outcome = "patrol"
 			elseif state.patrolShelter or patrolDue() then
 				releaseSessionPin()
 				shelterPatrol()
@@ -3099,7 +3701,8 @@ local function lootPromptInner(p, key)
 			break
 		end
 		local waited = 0
-		while waited < 40 do
+		while waited < 26 do
+			setActivity("Looting", 60)
 			task.wait(0.25)
 			waited += 0.25
 			if sessionPin then
@@ -3111,6 +3714,7 @@ local function lootPromptInner(p, key)
 				if cur and cur == sessionPin.r then pinRoot(cur) end
 			end
 			if not state.loot or G.__NightHelperGen ~= myGen then break end
+			if state.ceilingDanger or myEpoch ~= opEpoch or state.caughtLatch or LP:GetAttribute("NightCaught") == true then break end
 			if patrolDue() then
 				state.patrolShelter = true
 				break
@@ -3133,7 +3737,7 @@ local function lootPromptInner(p, key)
 			outcome = "patrol"
 			break
 		end
-		if not state.loot or G.__NightHelperGen ~= myGen then
+		if not state.loot or G.__NightHelperGen ~= myGen or myEpoch ~= opEpoch or state.caughtLatch or LP:GetAttribute("NightCaught") == true then
 			outcome = "off"
 			break
 		end
@@ -3147,7 +3751,8 @@ local function lootPromptInner(p, key)
 		elseif state.sessionComplete then
 			outcome = "done"
 			break
-		elseif waited >= 40 then
+		elseif waited >= 26 then
+			clearStaleSession("loot timeout")
 			outcome = "timeout"
 			break
 		end
@@ -3163,6 +3768,7 @@ end
 local function lootPrompt(p, key)
 	local ok, result = pcall(lootPromptInner, p, key)
 	releaseSessionPin()
+	restoreView()
 	state.currentKey = nil
 	if not ok then
 		if state.loot and G.__NightHelperGen == myGen and not state.visited[key] then
@@ -3231,7 +3837,42 @@ task.spawn(function()
 		end
 	end
 end)
+
+local function waitCaughtRecovery()
+	if not state.caughtLatch and LP:GetAttribute("NightCaught") ~= true then return true end
+	trace("CAUGHT recovery wait")
+	releaseSessionPin()
+	local t0 = os.clock()
+	local lastPos, stable = nil, 0
+	while G.__NightHelperGen == myGen and state.play and os.clock() - t0 < 15 do
+		local r = root()
+		if LP:GetAttribute("NightCaught") ~= true and r then
+			if lastPos and (r.Position - lastPos).Magnitude < 0.5 then
+				stable += 1
+				if stable >= 2 then break end
+			else
+				stable = 0
+			end
+			lastPos = r.Position
+		else
+			stable = 0
+			lastPos = nil
+		end
+		task.wait(0.25)
+	end
+	state.caughtLatch = false
+	trace("CAUGHT recovery done root=%s", tostring(root() ~= nil))
+	return root() ~= nil
+end
 local function scanRound()
+	local myEpoch = opEpoch
+	setActivity("Looting", 60)
+	if onboardingRunning or not root() then idleHeartbeat("Waiting for character", 20) task.wait(1) return end
+	state.profileReady = true
+	if PPS.Enabled == false then state.promptServiceDown = true trace("PROMPT service disabled, scan skipped") idleHeartbeat("Prompt service down", 35) task.wait(2) return end
+	state.promptServiceDown = false
+	while state.ceilingDanger and state.loot and G.__NightHelperGen == myGen do idleHeartbeat("Avoiding ceiling keeper", 30) task.wait(0.25) end
+	if not waitCaughtRecovery() then return end
 	if not root() then
 		waitRoot(30)
 	end
@@ -3247,23 +3888,73 @@ local function scanRound()
 		return
 	end
 	local prompts = searchPrompts()
+	local eligible, nKeyed, nVisited, nCooldown, nDefer, nNoKey, minCooldownLeft = 0, 0, 0, 0, 0, 0, nil
 	for _, p in ipairs(prompts) do
+		setActivity("Looting", 60)
 		if not state.loot or G.__NightHelperGen ~= myGen then return end
 		if state.patrolShelter or patrolDue() then
 			shelterPatrol()
 			if patrolDue() then return end
 		end
 		local key = promptKey(p)
-		if key and not state.visited[key] and cooldownLeft(key) <= 0 then
-			local room, _, _, active = patrolInfo()
-			if not (active and roomOf(promptPos(p)) ~= room) then
-				if not lootPrompt(p, key) then return end
-				if #state.bag >= 5 and not sellBagFull() then return end
+		if not key then
+			nNoKey += 1
+		else
+			nKeyed += 1
+			if state.visited[key] then
+				nVisited += 1
+			else
+				local left = cooldownLeft(key)
+				if left > 0 then
+					nCooldown += 1
+					minCooldownLeft = minCooldownLeft and math.min(minCooldownLeft, left) or left
+				else
+					local room, _, _, active = patrolInfo()
+					if active and roomOf(promptPos(p)) ~= room then
+						nDefer += 1
+					else
+						eligible += 1
+						local bagBefore = #state.bag
+						if not lootPrompt(p, key) then return end
+						if #state.bag > bagBefore or state.visited[key] then state.lootFailStreak = 0 else state.lootFailStreak = (state.lootFailStreak or 0) + 1 end
+						if state.lootFailStreak >= 12 then trace("LOOT circuit breaker streak=%d", state.lootFailStreak) state.lootFailStreak = 0 if #state.bag > 0 then sellAndWait() end if state.hop and doHop then doHop(false, true) end return end
+						if myEpoch ~= opEpoch or state.caughtLatch then return end
+						if #state.bag >= 5 and not sellBagFull() then return end
+					end
+				end
 			end
 		end
 	end
 	if not state.loot or G.__NightHelperGen ~= myGen then return end
 	local _, _, _, active = patrolInfo()
+	if eligible > 0 then
+		state.emptyScans = 0
+	elseif not active and workspace:GetAttribute("NightSearchActive") == true and #prompts > 0 then
+		if #state.bag > 0 then
+			sellAndWait()
+		elseif nCooldown > 0 or nDefer > 0 or nNoKey > 0 or nVisited < nKeyed then
+			state.emptyScans = 0
+			trace("LOOT wait eligible=0 visited=%d/%d cooldown=%d minLeft=%.0f defer=%d noKey=%d", nVisited, nKeyed, nCooldown, minCooldownLeft or 0, nDefer, nNoKey)
+			idleHeartbeat("Waiting for loot", (minCooldownLeft or 0) + 15)
+			task.wait(1)
+			return
+		else
+			state.emptyScans += 1
+			trace("LOOT exhausted eligible=0 scans=%d prompts=%d visited=%d/%d", state.emptyScans, #prompts, nVisited, nKeyed)
+			if state.emptyScans >= 3 and state.hop and doHop then
+				local untilT = LP:GetAttribute("DuskDecisionUntil")
+				if not (type(untilT) == "number" and untilT > workspace:GetServerTimeNow()) then
+					state.emptyScans = 0
+					trace("LOOT exhausted hop early")
+					doHop(false, true)
+					return
+				end
+			end
+			idleHeartbeat("Loot exhausted", 20)
+			task.wait(1)
+			return
+		end
+	end
 	if active then
 		if #state.bag >= 5 then
 			sellBagFull()
@@ -3298,17 +3989,19 @@ local function queueSelf()
 	if replacements ~= 1 or #full <= #Q or not full:find(SELF_PATH, 1, true) then return false end
 	if not full:find(lb .. Q .. rb, 1, true) then return false end
 	local nl = string.char(10)
-	local prefix = "(getgenv and getgenv() or _G).__SmartFarmResumePlay = " .. tostring(state.play == true) .. nl .. "(getgenv and getgenv() or _G).__SmartFarmResumeHop = " .. tostring(state.hop == true) .. nl
+	local prefix = "(getgenv and getgenv() or _G).__SmartFarmQueueExpiry = " .. tostring(os.time() + 30) .. nl .. "(getgenv and getgenv() or _G).__SmartFarmResumePlay = " .. tostring(state.play == true) .. nl .. "(getgenv and getgenv() or _G).__SmartFarmResumeHop = " .. tostring(state.hop == true) .. nl
 	return pcall(function() queue(prefix .. full) end)
 end
 local function duskPending()
 	local untilT = LP:GetAttribute("DuskDecisionUntil")
 	return type(untilT) == "number" and untilT > workspace:GetServerTimeNow()
 end
-local function doHopInner(manual)
+local function doHopInner(manual, allowNight)
+	setActivity("Finding night server", 60)
 	local function hopAlive()
 		if G.__NightHelperGen ~= myGen or stopped then return false end
 		if not manual and (not state.hop or duskPending()) then return false end
+		if not manual and not allowNight and (isNight() or canLoadCharacter()) then return false end
 		return true
 	end
 	local candidates = {}
@@ -3317,44 +4010,68 @@ local function doHopInner(manual)
 		if not hopAlive() then return end
 		local url = "https://games.roblox.com/v1/games/" .. game.PlaceId .. "/servers/Public?sortOrder=Desc&limit=100"
 		if cursor then url = url .. "&cursor=" .. Http:UrlEncode(cursor) end
-		local ok, body = pcall(function() return game:HttpGet(url) end)
+		local ok, body = callTimeout(10, function() return game:HttpGet(url) end)
 		if not hopAlive() then return end
 		if not ok then break end
 		local ok2, data = pcall(function() return Http:JSONDecode(body) end)
 		if not ok2 or type(data) ~= "table" then break end
 		for _, s in ipairs(data.data or {}) do
-			if s.id and s.id ~= game.JobId and (tonumber(s.playing) or 999) < (tonumber(s.maxPlayers) or 0) then
+			if s.id and s.id ~= game.JobId and not state.recentServers[s.id] and (tonumber(s.playing) or 999) < (tonumber(s.maxPlayers) or 0) then
 				table.insert(candidates, s.id)
 			end
 		end
 		cursor = data.nextPageCursor
 		if not cursor or #candidates >= 20 then break end
 	end
-	if #candidates == 0 then return end
-	local target = candidates[math.random(#candidates)]
-	if not hopAlive() then return end
-	if not queueSelf() then
-		if not manual then
-			state.hop = false
-			saveCfg()
-		end
+	if #candidates == 0 then
+		state.hopFailures += 1
+		state.hopBackoffUntil = os.clock() + math.min(300, 15 * 2 ^ math.min(4, state.hopFailures - 1))
+		idleHeartbeat("Hop backoff", state.hopBackoffUntil - os.clock() + 15)
+		trace("HOP no candidates failures=%d", state.hopFailures)
 		return
 	end
+	local target = candidates[math.random(#candidates)]
+	state.recentServers[game.JobId] = true state.recentServers[target] = true
+	if not manual and not allowNight and (isNight() or canLoadCharacter()) then trace("HOP abort before queue server suitable clock=%.2f nightActive=%s", Lighting.ClockTime, tostring(workspace:GetAttribute("NightSearchActive"))) return end
 	if not hopAlive() then return end
+	if not queueSelf() then
+		state.queueFailures = (state.queueFailures or 0) + 1
+		if state.queueFailures >= 3 then
+			state.forceLoad = true state.forceLoadUntil = os.clock() + 120
+			setActivity("Queue failed, loading character", 30, true)
+			if state.play and startOnboarding then task.spawn(startOnboarding) end
+		end
+		state.hopFailures += 1
+		state.hopBackoffUntil = os.clock() + math.min(300, 15 * 2 ^ math.min(4, state.hopFailures - 1))
+		idleHeartbeat("Hop backoff", state.hopBackoffUntil - os.clock() + 15)
+		trace("HOP queue failed failures=%d hop stays=%s", state.hopFailures, tostring(state.hop))
+		return
+	end
+	if not manual and not allowNight and (isNight() or canLoadCharacter()) then trace("HOP abort before teleport server suitable clock=%.2f nightActive=%s", Lighting.ClockTime, tostring(workspace:GetAttribute("NightSearchActive"))) return end
+	if not hopAlive() then return end
+	restoreView()
+	state.hopFailures = 0
+	state.queueFailures = 0
+	setActivity("Teleporting", 30)
 	TS:TeleportToPlaceInstance(game.PlaceId, target, LP)
 	task.wait(15)
 end
-doHop = function(manual)
+doHop = function(manual, allowNight)
 	if state.hopping or stopped then return end
 	if not manual and not state.hop then return end
+	if not manual and not allowNight and not bootSettled() then trace("HOP hold boot attribute settle") return end
+	if not manual and os.clock() < (state.hopBackoffUntil or 0) then return end
 	state.hopping = true
-	pcall(doHopInner, manual)
+	pcall(doHopInner, manual, allowNight)
 	state.hopping = false
 end
 task.spawn(function()
 	while G.__NightHelperGen == myGen do
-		task.wait(5)
-		if state.hop and not isNight() and not duskPending() then doHop() end
+		if state.hop and bootSettled() and not isNight() and not duskPending() then
+			if os.clock() < (state.hopBackoffUntil or 0) then idleHeartbeat("Hop backoff", state.hopBackoffUntil - os.clock() + 15) end
+			doHop()
+		end
+		task.wait(bootSettled() and 5 or 0.5)
 	end
 end)
 task.spawn(function()
@@ -3362,24 +4079,36 @@ task.spawn(function()
 	local phoneFolder = RS:WaitForChild("PhoneSystem", 10)
 	local PR = phoneFolder and phoneFolder:WaitForChild("ProgressRequest", 10) or nil
 	if not PR or G.__NightHelperGen ~= myGen then return end
-	local function claimDay()
-		return math.floor((workspace:GetServerTimeNow() - 28800) / 86400)
+	local okPacific, PacificTime = pcall(function() return require(RS:WaitForChild("PersonalInfoSystem", 5):WaitForChild("PacificTime", 5)) end)
+	if not okPacific then PacificTime = nil end
+	local okOnlineClock, OnlineRewardClock = pcall(function() return require(RS:WaitForChild("PhoneSystem", 5):WaitForChild("OnlineRewardClock", 5)) end)
+	if not okOnlineClock then OnlineRewardClock = nil end
+	local function claimDay(id)
+		local now = workspace:GetServerTimeNow()
+		local ok, day = pcall(function()
+			if id == "Online" and OnlineRewardClock then return OnlineRewardClock.Day(now) end
+			if PacificTime then return PacificTime.Day(now) end
+			return math.floor((now - 28800) / 86400)
+		end)
+		return ok and day or math.floor((now - 28800) / 86400)
 	end
 	local function canTry(id)
 		local f = failed[id]
 		if not f then return true end
-		if f.day ~= claimDay() then failed[id] = nil return true end
+		if f.day ~= claimDay(id) then failed[id] = nil return true end
 		return os.clock() >= f.retryAt
 	end
 	local function markFailed(id, delay)
-		failed[id] = { day = claimDay(), retryAt = os.clock() + delay }
+		failed[id] = { day = claimDay(id), retryAt = os.clock() + delay }
 	end
 	local function tryClaim(id)
 		if G.__NightHelperGen ~= myGen or not state.play or not canTry(id) then return end
-		local ok, res = pcall(function() return PR:InvokeServer("Claim", id) end)
+		local ok, res = invokeTimeout(PR, 10, "Claim", id)
 		if G.__NightHelperGen ~= myGen then return end
 		if ok and type(res) == "table" and res.Success == true then
 			failed[id] = nil
+		elseif ok and type(res) == "table" and res.PendingClaim then
+			markFailed(id, 10)
 		elseif not ok then
 			markFailed(id, 120)
 		else
@@ -3389,21 +4118,106 @@ task.spawn(function()
 	while G.__NightHelperGen == myGen and not stopped do
 		if state.play then
 			pcall(function()
-				local ok, data = pcall(function() return PR:InvokeServer("Get") end)
+				local ok, data = invokeTimeout(PR, 10, "Get")
 				if G.__NightHelperGen ~= myGen or not state.play then return end
 				if not ok or type(data) ~= "table" or type(data.Data) ~= "table" or type(data.Data.Tasks) ~= "table" then return end
 				local T = data.Data.Tasks
 				local completed = type(T.Completed) == "table" and T.Completed or {}
 				local claimed = type(T.Claimed) == "table" and T.Claimed or {}
-				for _, id in ipairs({ "NewPlayer", "Haircut", "Tidy", "Clothes", "Class", "Sandbag", "Knockouts" }) do
-					if completed[id] == true and claimed[id] ~= true then tryClaim(id) end
+				local now = workspace:GetServerTimeNow()
+				local pending = type(data.PendingClaim) == "string" and data.PendingClaim or nil
+				if pending and pending ~= "" and not (state.claimPendingSince > 0 and os.clock() - state.claimPendingSince > 180) then
+					if state.claimPendingSince == 0 then state.claimPendingSince = os.clock() end
+					trace("CLAIM pending=%s", pending)
+					tryClaim(pending)
+					if os.clock() - state.claimPendingSince > 180 then pending = nil end
+				else
+					state.claimPendingSince = 0
+					for _, id in ipairs({ "NewPlayer", "Haircut", "Tidy", "Clothes", "Class", "Sandbag", "Knockouts" }) do
+						local dailyOk = true
+						if id == "Class" or id == "Knockouts" then
+							local okDay, day = pcall(function() return PacificTime and PacificTime.Day(now) or nil end)
+							dailyOk = (not PacificTime) or (okDay and day ~= nil and T.RealDailyDay == day)
+						end
+						if dailyOk and completed[id] == true and claimed[id] ~= true then tryClaim(id) end
+					end
 				end
 				local onlineRewards = tonumber(T.OnlineRewards)
-				if onlineRewards and onlineRewards > 0 and T.OnlineClaimed ~= true then tryClaim("Online") end
+				local okOnlineDay, onlineDay = pcall(function() return OnlineRewardClock and OnlineRewardClock.Day(now) or nil end)
+				if not pending and okOnlineDay and onlineDay ~= nil and T.OnlineDay == onlineDay and onlineRewards and onlineRewards > 0 and T.OnlineClaimed ~= true then tryClaim("Online") end
 			end)
 			task.wait(60)
 		else
 			task.wait(5)
+		end
+	end
+end)
+
+table.insert(conns, TS.TeleportInitFailed:Connect(function(player, result, message)
+	if player ~= LP or G.__NightHelperGen ~= myGen or not state.hopping then return end
+	state.hopFailures = (state.hopFailures or 0) + 1
+	state.hopBackoffUntil = os.clock() + math.min(120, 10 * state.hopFailures)
+	idleHeartbeat("Teleport failed, retrying", state.hopBackoffUntil - os.clock() + 30)
+	trace("WATCHDOG TeleportInitFailed result=%s message=%s failures=%d", tostring(result), tostring(message), state.hopFailures)
+end))
+task.spawn(function()
+	while G.__NightHelperGen == myGen and not stopped do
+		task.wait(1)
+		if PPS.Enabled == false then
+			if not state.promptDownSince or state.promptDownSince == 0 then state.promptDownSince = os.clock() end
+			if state.play and state.hop and os.clock() - state.promptDownSince > 60 and doHop then
+				state.promptDownSince = os.clock()
+				setActivity("Prompt service down, hopping", 45, true)
+				trace("WATCHDOG PromptService down >30s bag full, hop")
+				task.spawn(function() doHop(true, true) end)
+			end
+		else
+			state.promptDownSince = 0
+		end
+		if state.session ~= nil and state.sessionOpenedAt > 0 and os.clock() - state.sessionOpenedAt > 26 then
+			clearStaleSession("age>45")
+			setActivity("Recovering stale session", 20, true)
+		end
+		if state.forceLoad and (root() or isNight()) then state.forceLoad = false state.forceLoadUntil = 0 end
+		local idleUntil = 0
+		if not bootSettled() then idleUntil = math.max(idleUntil, bootStart + 20) end
+		if (state.hopBackoffUntil or 0) > os.clock() then idleUntil = math.max(idleUntil, state.hopBackoffUntil + 15) end
+		if state.hop and not state.hopping and not isNight() and not duskPending() and not canLoadCharacter() then idleUntil = math.max(idleUntil, os.clock() + 30) end
+		if state.patrolSheltering or state.ceilingEvacuating or state.ceilingDanger or state.caughtLatch then idleUntil = math.max(idleUntil, os.clock() + 30) end
+		if state.promptServiceDown and state.promptDownSince > 0 and os.clock() - state.promptDownSince < 60 then idleUntil = math.max(idleUntil, os.clock() + 30) end
+		if #state.bag >= 5 and os.clock() - sellFailAt < 15 then idleUntil = math.max(idleUntil, sellFailAt + 30) end
+		if idleUntil > os.clock() then
+			activityDeadline = math.max(activityDeadline, idleUntil)
+			recoveryLevel = 0
+		elseif state.play and os.clock() > activityDeadline then
+			local threadAlive = state.busy or state.selling or state.hopping or onboardingRunning or state.patrolSheltering or state.ceilingEvacuating
+			recoveryLevel += 1
+			trace("WATCHDOG activity deadline level=%d text=%s busy=%s selling=%s hopping=%s session=%s", recoveryLevel, tostring(state.activityText), tostring(state.busy), tostring(state.selling), tostring(state.hopping), tostring(state.session))
+			if recoveryLevel == 1 then
+				if state.session ~= nil and state.sessionOpenedAt > 0 and os.clock() - state.sessionOpenedAt > 26 then clearStaleSession("watchdog") end
+				setActivity("Recovering, retrying", 20, true)
+			elseif recoveryLevel == 2 then
+				if threadAlive then
+					setActivity("Waiting for active task", 30, true)
+				else
+					if state.session ~= nil and state.sessionOpenedAt > 0 and os.clock() - state.sessionOpenedAt > 26 then clearStaleSession("watchdog2") end
+					setActivity("Recovering, hopping", 45, true)
+					if state.hop and state.play and not duskPending() and doHop then task.spawn(function() doHop(false, true) end) end
+				end
+			else
+				local c = LP.Character
+				if threadAlive then
+					opEpoch += 1 clearStaleSession("watchdog epoch") state.busy = false state.selling = false state.hopping = false restoreView() setActivity("Recovering, epoch reset", 20, true) recoveryLevel = 0
+				elseif (c and c:FindFirstChild("HumanoidRootPart")) then
+					setActivity("Waiting for active task", 30, true)
+					recoveryLevel = 2
+				else
+					state.forceLoad = true state.forceLoadUntil = os.clock() + 120
+					setActivity("Fallback loading character", 30, true)
+					if state.play and startOnboarding then task.spawn(startOnboarding) end
+					recoveryLevel = 0
+				end
+			end
 		end
 	end
 end)
