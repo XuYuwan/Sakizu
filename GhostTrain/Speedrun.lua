@@ -22,7 +22,7 @@ if env.SAKIZU_GHOST then
 		for _, c in ipairs(env.SAKIZU_GHOST.conns) do pcall(function() c:Disconnect() end) end
 	end
 end
-local S = { auto = true, solo = true, hideInfo = false, conns = {}, act = "starting", tried = {} }
+local S = { auto = true, solo = true, hideInfo = false, mode = "hard", conns = {}, act = "starting", tried = {} }
 local function setAct(a)
 	S.act = a
 	if S.stateLabel then S.stateLabel.Text = "State: " .. a end
@@ -31,15 +31,27 @@ end
 local function alive() return env.SAKIZU_GHOST == S and S.auto end
 local function envAlive() return env.SAKIZU_GHOST == S end
 env.SAKIZU_GHOST = S
-local function writeStop(v)
+local function writeGhostFile(name, v)
 	if not writefile then return end
 	pcall(function()
 		if makefolder then
 			if not isfolder or not isfolder("SAKIZU") then pcall(makefolder, "SAKIZU") end
 			if not isfolder or not isfolder("SAKIZU/GhostTrain") then pcall(makefolder, "SAKIZU/GhostTrain") end
 		end
-		writefile("SAKIZU/GhostTrain/stop.txt", v)
+		writefile("SAKIZU/GhostTrain/" .. name, v)
 	end)
+end
+local function writeStop(v) writeGhostFile("stop.txt", v) end
+local function writeMode(v) writeGhostFile("mode.txt", v) end
+do
+	local ok, v = pcall(function()
+		if isfile and not isfile("SAKIZU/GhostTrain/mode.txt") then return nil end
+		return readfile and readfile("SAKIZU/GhostTrain/mode.txt") or nil
+	end)
+	if ok and type(v) == "string" then
+		v = v:match("^%s*(.-)%s*$")
+		if v == "normal" or v == "hard" then S.mode = v end
+	end
 end
 do
 	if not fromQueue then writeStop("0") end
@@ -195,7 +207,7 @@ function UI.footer(root)
 	end)
 end
 local ROOT_W = 224
-local ROOT_H = 188
+local ROOT_H = 228
 local root = UI.frame(gui, 20, 90, ROOT_W, ROOT_H,
 	{ BackgroundColor3 = DARK, BorderColor3 = LINE, BorderSizePixel = 2, Active = true, ZIndex = 10 })
 local rootScale = UI.new("UIScale", root)
@@ -238,9 +250,31 @@ S.stateLabel = UI.label(root, "State: starting", 10, 40, nil, 24, {
 	TextTruncate = Enum.TextTruncate.AtEnd })
 UI.toggle(root, "AUTO PLAY", 68, true,
 	{ onSet = function(v) S.auto = v; setAct(v and "auto on" or "auto off") end })
-UI.toggle(root, "AUTO SOLO RUN", 96, true,
+UI.frame(root, 18, 99, 188, 1, { BackgroundColor3 = LINE })
+UI.toggle(root, "AUTO SOLO RUN", 108, true,
 	{ onSet = function(v) S.solo = v; setAct(v and "solo run on" or "solo run off") end })
-UI.toggle(root, "HIDE INFO", 124, false,
+local normalBtn = UI.button(root, 18, 136, 90, 24, { Text = "NORMAL" })
+local hardBtn = UI.button(root, 116, 136, 90, 24, { Text = "HARD" })
+local function paintMode()
+	normalBtn.BackgroundColor3 = S.mode == "normal" and WHITE or DARK
+	normalBtn.TextColor3 = S.mode == "normal" and DARK or WHITE
+	hardBtn.BackgroundColor3 = S.mode == "hard" and WHITE or DARK
+	hardBtn.TextColor3 = S.mode == "hard" and DARK or WHITE
+end
+local function setMode(m)
+	if S.mode == m then return end
+	S.mode = m
+	S.leftPortal = nil
+	S.hurriedPortal = nil
+	S.lobbyChooseAt = nil
+	writeMode(m)
+	paintMode()
+	setAct("mode " .. m)
+end
+normalBtn.Activated:Connect(function() setMode("normal") end)
+hardBtn.Activated:Connect(function() setMode("hard") end)
+paintMode()
+UI.toggle(root, "HIDE INFO", 164, false,
 	{ onSet = function(v) S.hideInfo = v; if S.crossGui then S.crossGui.Enabled = not v end end })
 local dragDist = {}
 local function makeDraggable(handle, target)
@@ -1125,30 +1159,45 @@ task.spawn(function()
 		S.crossGui = cg; S.crossState = t
 	end
 	local function lobbyStep()
-		local zones = { [5] = -52, [6] = -32 }
+		local zones = { [1] = 32, [2] = 52, [3] = -10, [4] = 10, [5] = -52, [6] = -32 }
+		local function inMode(p)
+			if type(p) ~= "number" then return false end
+			if S.mode == "normal" then return p >= 1 and p <= 4 end
+			return p >= 5 and p <= 6
+		end
+		local function leavePortal(p)
+			if S.leftPortal ~= p or os.clock() - (S.leftAt or 0) > 3 then
+				S.leftPortal = p
+				S.leftAt = os.clock()
+				report("LeaveParty", p)
+			end
+		end
 		while env.SAKIZU_GHOST == S do
 			task.wait(0.25)
 			S.centerPrefix = ""
 			if not S.solo then
 				local mineOff = LP:GetAttribute("LobbyPortal")
 				if mineOff == 0 or mineOff == nil then S.leftPortal = nil end
-				if type(mineOff) == "number" and mineOff >= 5 and mineOff <= 6 and S.leftPortal ~= mineOff then
-					S.leftPortal = mineOff
-					report("LeaveParty", mineOff)
+				if type(mineOff) == "number" and mineOff >= 1 and mineOff <= 6 then
+					leavePortal(mineOff)
 				end
 				setAct("solo run off") task.wait(0.5) continue
 			end
 			local mine = LP:GetAttribute("LobbyPortal")
 			if type(mine) ~= "number" then mine = 0 end
-			if mine >= 5 and mine <= 6 then
+			if mine >= 1 and mine <= 6 and not inMode(mine) then
+				leavePortal(mine)
+				setAct("lobby queue - leaving wrong portal")
+			end
+			if inMode(mine) then
 				local phase = st("Portal" .. mine .. "Phase", "Idle")
 				local host = st("Portal" .. mine .. "Host", 0)
 				if phase == "Counting" and host == LP.UserId then
 					local startAt = st("Portal" .. mine .. "Start", 0)
 					local hurryAt = (type(startAt) == "number" and startAt > 0) and startAt + 1.6 or now() + 1.6
-					setAct("lobby queue hard solo - hurry soon")
-					while env.SAKIZU_GHOST == S and S.solo and now() < hurryAt and st("Portal" .. mine .. "Phase", "") == "Counting" do task.wait(0.1) end
-					if env.SAKIZU_GHOST == S and S.solo and S.hurriedPortal ~= mine and st("Portal" .. mine .. "Phase", "") == "Counting" and st("Portal" .. mine .. "Host", 0) == LP.UserId and num(st("Portal" .. mine .. "Deadline", 0)) - now() > 5.5 and num(st("Portal" .. mine .. "Deadline", 0)) - now() <= 18.5 then
+					setAct("lobby queue " .. S.mode .. " solo - hurry soon")
+					while env.SAKIZU_GHOST == S and S.solo and inMode(mine) and now() < hurryAt and st("Portal" .. mine .. "Phase", "") == "Counting" do task.wait(0.1) end
+					if env.SAKIZU_GHOST == S and S.solo and inMode(mine) and S.hurriedPortal ~= mine and st("Portal" .. mine .. "Phase", "") == "Counting" and st("Portal" .. mine .. "Host", 0) == LP.UserId and num(st("Portal" .. mine .. "Deadline", 0)) - now() > 5.5 and num(st("Portal" .. mine .. "Deadline", 0)) - now() <= 18.5 then
 						S.hurriedPortal = mine
 						setAct("lobby queue - hurry")
 						report("HurryParty", mine)
@@ -1162,23 +1211,21 @@ task.spawn(function()
 					task.wait(0.5)
 					continue
 				elseif S.lobbyChooseAt and os.clock() - S.lobbyChooseAt < 3 then
-					setAct("lobby queue - choosing hard solo")
+					setAct("lobby queue - choosing " .. S.mode .. " solo")
 					task.wait(0.5)
 					continue
 				end
 			end
 			if mine == 0 then S.hurriedPortal = nil S.leftPortal = nil end
-			if mine >= 5 and mine <= 6 and not (num(st("Portal" .. mine .. "Size", 0)) == 0 and num(st("Portal" .. mine .. "Count", 0)) <= 1 and st("Portal" .. mine .. "Friends", false) ~= true) then
-				if S.leftPortal ~= mine then S.leftPortal = mine report("LeaveParty", mine) end
+			if inMode(mine) and not (num(st("Portal" .. mine .. "Size", 0)) == 0 and num(st("Portal" .. mine .. "Count", 0)) <= 1 and st("Portal" .. mine .. "Friends", false) ~= true) then
+				leavePortal(mine)
 				setAct("lobby queue - leaving portal")
-				task.wait(1)
-				continue
 			end
 			local pick = nil
-			if mine >= 5 and mine <= 6 and num(st("Portal" .. mine .. "Size", 0)) == 0 and num(st("Portal" .. mine .. "Count", 0)) <= 1 and st("Portal" .. mine .. "Friends", false) ~= true then
+			if inMode(mine) and num(st("Portal" .. mine .. "Size", 0)) == 0 and num(st("Portal" .. mine .. "Count", 0)) <= 1 and st("Portal" .. mine .. "Friends", false) ~= true then
 				pick = mine
 			else
-				for p = 5, 6 do
+				for p = (S.mode == "normal" and 1 or 5), (S.mode == "normal" and 4 or 6) do
 					local phase = st("Portal" .. p .. "Phase", "Idle")
 					local count = num(st("Portal" .. p .. "Count", 0))
 					if (phase == "Idle" or phase == nil or phase == "") and count == 0 and num(st("Portal" .. p .. "Size", 0)) == 0 and st("Portal" .. p .. "Friends", false) ~= true and st("Portal" .. p .. "Doors", true) ~= false then
@@ -1188,16 +1235,16 @@ task.spawn(function()
 				end
 			end
 			if not pick then
-				setAct("lobby queue - waiting empty hard portal")
+				setAct("lobby queue - waiting empty " .. S.mode .. " portal")
 				task.wait(1)
 				continue
 			end
-			setAct("lobby queue - entering hard portal " .. pick)
+			setAct("lobby queue - entering " .. S.mode .. " portal " .. pick)
 			teleport(Vector3.new(0, 7, zones[pick]))
 			local tEnd = os.clock() + 3
 			while os.clock() < tEnd and LP:GetAttribute("LobbyPortal") ~= pick do task.wait(0.1) end
-			if env.SAKIZU_GHOST == S and S.solo and LP:GetAttribute("LobbyPortal") == pick then
-				setAct("lobby queue - choosing hard solo")
+			if env.SAKIZU_GHOST == S and S.solo and inMode(pick) and LP:GetAttribute("LobbyPortal") == pick then
+				setAct("lobby queue - choosing " .. S.mode .. " solo")
 				S.lobbyChooseAt = os.clock()
 				report("ChooseParty", pick, 1, false)
 				task.wait(0.5)
