@@ -1029,16 +1029,93 @@ local function specialStep(stationId)
 			end
 		end
 	elseif stationId == "Kagome" then
+		local centers = { Vector3.new(42, 4, -15), Vector3.new(45, 4, 16), Vector3.new(73, 4, 29), Vector3.new(76, 4, -30), Vector3.new(94, 4, 17) }
+		local home = Vector3.new(77, 4, 0)
+		local count = stn and stn:GetAttribute("KagomeCount")
+		local freed = (stn and stn:GetAttribute("Freed")) or 0
+		local turn = nil
 		local raw = LP:GetAttribute("KagomeTurn")
 		if type(raw) == "string" then
-			local ok, turn = pcall(function() return HttpService:JSONDecode(raw) end)
-			if ok and type(turn) == "table" and type(turn.Mask) == "number" and turn.Mask > 0 and not turn.Result and (type(turn.Open) ~= "number" or now() >= turn.Open) and (type(turn.Deadline) ~= "number" or now() <= turn.Deadline) and (S.kagomeAt == nil or os.clock() - S.kagomeAt > 1.2) then
-				S.kagomeAt = os.clock()
-				setAct("picking mask")
-				if alive() then report("KagomePick", turn.Epoch, turn.Id, turn.Mask) end
-				task.wait(0.5)
+			local ok, decoded = pcall(function() return HttpService:JSONDecode(raw) end)
+			if ok and type(decoded) == "table" and type(decoded.Epoch) == "number" and decoded.Id ~= nil and type(decoded.Ring) == "number" then
+				local epoch = stn and stn:GetAttribute("KagomeEpoch")
+				if type(epoch) ~= "number" or decoded.Epoch == epoch then turn = decoded end
+			end
+		end
+		if turn and not turn.Result then
+			local t = now()
+			local mask = turn.Mask
+			if type(mask) == "number" and mask >= 1 and mask <= 4 then
+				if (type(turn.Open) ~= "number" or t >= turn.Open) and (type(turn.Deadline) ~= "number" or t < turn.Deadline) and (S.kagomeAt == nil or os.clock() - S.kagomeAt > 0.8) then
+					S.kagomeAt = os.clock()
+					setAct("picking mask")
+					if alive() then report("KagomePick", turn.Epoch, turn.Id, mask) end
+					task.wait(0.4)
+					return true
+				end
+			end
+			setAct("listening song ring " .. tostring(turn.Ring) .. "/" .. tostring(count or st("ObjectiveGoal", "-")))
+			task.wait(0.25)
+			return true
+		end
+		if turn and turn.Result == "Free" and type(count) == "number" and count >= 1 and count <= 6 and type(freed) == "number" and type(turn.Ring) == "number" and turn.Ring >= 1 and turn.Ring <= count then
+			local effFreed = bit32.bor(freed, bit32.lshift(1, turn.Ring - 1))
+			if effFreed == bit32.lshift(1, count) - 1 then
+				setAct("kagome free - returning train")
+				local p = hrpPos()
+				if Vector3.new(p.X, 0, p.Z).Magnitude > 2 then teleport(Vector3.new(0, 7, 0)) end
+				task.wait(0.3)
 				return true
 			end
+			local best, bestD = nil, 1e9
+			for i = 1, count do
+				local solved = bit32.band(effFreed, bit32.lshift(1, i - 1)) ~= 0
+				if not solved and (i < count or effFreed == bit32.lshift(1, count - 1) - 1) then
+					local center = i == count and home or centers[i]
+					if center then
+						local p = hrpPos()
+						local d = Vector3.new(p.X - center.X, 0, p.Z - center.Z).Magnitude
+						if d < bestD then best, bestD = center, d end
+					end
+				end
+			end
+			if best then
+				setAct("entering circle " .. objectiveNow() .. "/" .. tostring(st("ObjectiveGoal", "-")))
+				if bestD > 2 then teleport(best + Vector3.new(0, 2.5, 0), best + Vector3.new(-1, 2.5, 0)) end
+				task.wait(0.3)
+				return true
+			end
+		end
+		if turn and turn.Result then
+			local untilAt = type(turn.Until) == "number" and turn.Until or (type(turn.At) == "number" and turn.At + 2.6 or 0)
+			if now() < untilAt then
+				setAct("kagome " .. tostring(turn.Result):lower())
+				task.wait(0.3)
+				return true
+			end
+		end
+		if type(count) == "number" and count >= 1 and count <= 6 and type(freed) == "number" then
+			local best, bestD = nil, 1e9
+			for i = 1, count do
+				local solved = bit32.band(freed, bit32.lshift(1, i - 1)) ~= 0
+				if not solved and (i < count or freed == bit32.lshift(1, count - 1) - 1) then
+					local center = i == count and home or centers[i]
+					if center then
+						local p = hrpPos()
+						local d = Vector3.new(p.X - center.X, 0, p.Z - center.Z).Magnitude
+						if d < bestD then best, bestD = center, d end
+					end
+				end
+			end
+			if best then
+				setAct("entering circle " .. objectiveNow() .. "/" .. tostring(st("ObjectiveGoal", "-")))
+				if bestD > 2 then teleport(best + Vector3.new(0, 2.5, 0), best + Vector3.new(-1, 2.5, 0)) end
+				task.wait(0.45)
+				return true
+			end
+			setAct("waiting kagome clear")
+			task.wait(0.4)
+			return true
 		end
 	elseif stationId == "Kakurenbo" and stn then
 		local key = stn:FindFirstChild("KeyRoot", true) or stn:FindFirstChild("Key", true)
@@ -1328,8 +1405,15 @@ task.spawn(function()
 		end
 		local goalNow = num(st("ObjectiveGoal", 0))
 		if goalNow > 0 and objectiveNow() >= goalNow then
-			setAct("objective complete - waiting clear")
-			task.wait(0.5)
+			local pGoal = hrpPos()
+			if stationId == "Kagome" and Vector3.new(pGoal.X, 0, pGoal.Z).Magnitude > 2 then
+				setAct("kagome free - returning train")
+				teleport(Vector3.new(0, 7, 0))
+				task.wait(0.3)
+			else
+				setAct("objective complete - waiting clear")
+				task.wait(0.5)
+			end
 			continue
 		end
 		setAct("clearing " .. stationId .. " " .. objectiveNow() .. "/" .. goalNow)
