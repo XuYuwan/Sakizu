@@ -1,4 +1,3 @@
-
 local LOGIC = {}
 
 function LOGIC.clamp(v, lo, hi)
@@ -28,7 +27,7 @@ function LOGIC.presetTarget(preset, params, drift, gaussSample, roll, sign, wind
 	local scale = tonumber(windowScale) or 1
 	local driftScale = jitter <= 0.006 and 1 or 2.2
 	local baseCap = LOGIC.clamp(0.018 + math.max(0, jitter - 0.006) * 4.6, 0.018, 0.055)
-	local target = LOGIC.clamp((tonumber(drift) or 0) * driftScale + (tonumber(gaussSample) or 0) * jitter, -baseCap, baseCap) + offset
+	local target = LOGIC.clamp(((tonumber(drift) or 0) * driftScale + (tonumber(gaussSample) or 0) * jitter) * scale, -baseCap * scale, baseCap * scale) + offset
 	local r = tonumber(roll) or 1
 	if r < goodRate then
 		target = (tonumber(sign) or 1) * math.min(0.155, 0.125 + math.abs(tonumber(gaussSample) or 0) * 0.01) * scale + offset
@@ -57,13 +56,13 @@ function LOGIC.tierTarget(tier, drift, gaussSample, sign, windowScale, prevGap, 
 	local offset = LOGIC.clamp(offsetMs, -30, 30) / 1000
 	local target
 	if tier == "Perfect" then
-		target = LOGIC.clamp((tonumber(drift) or 0) + (tonumber(gaussSample) or 0) * math.min(jitter, 0.01), -0.03, 0.03) + offset
+		target = LOGIC.clamp((tonumber(drift) or 0) + (tonumber(gaussSample) or 0) * math.min(jitter, 0.01), -0.045 * scale, 0.045 * scale) + offset
 	elseif tier == "Great" then
 		target = (tonumber(sign) or 1) * math.min(0.105, 0.075 + math.abs(tonumber(gaussSample) or 0) * 0.01) * scale + offset
 	elseif tier == "Good" then
 		target = (tonumber(sign) or 1) * math.min(0.155, 0.125 + math.abs(tonumber(gaussSample) or 0) * 0.01) * scale + offset
 	else
-		target = -math.min(0.24, 0.19 + math.abs(tonumber(gaussSample) or 0) * 0.02) * scale + offset
+		target = math.min(0.22, 0.18 + math.abs(tonumber(gaussSample) or 0) * 0.02) * scale + offset
 	end
 	local earlyCap = type(prevGap) == "number" and math.max(0.03, prevGap * 0.5 - 0.02) or 0.27
 	local lateCap = type(nextGap) == "number" and math.max(0.03, nextGap * 0.5 - 0.02) or 0.27
@@ -175,6 +174,9 @@ local State = {
 	laneRefreshAt = 0,
 	capturedInputs = {},
 	refreshLaneKeys = nil,
+	reassignTargets = nil,
+	lastSliderValue = nil,
+	sitOutSent = false,
 }
 genv.SAKIZU_GROUPDANCE_V1 = State
 
@@ -187,7 +189,7 @@ local HEAD = Color3.fromRGB(22, 22, 22)
 local ROWHL = Color3.fromRGB(30, 30, 30)
 local LINE = Color3.fromRGB(58, 58, 58)
 local PX = Enum.Font.Arcade
-local configState = { AutoPlay = false, Preset = "FLAWLESS", Custom = { Great = 8, Good = 2, Jitter = 14, Offset = 0 }, Target = { Min = 88, Max = 92 } }
+local configState = { AutoPlay = false, Preset = "FLAWLESS", Custom = { Great = 8, Good = 2, Jitter = 14, Offset = 0 }, Target = { Min = 88, Max = 92 }, Lobby = { AutoJoin = false, AutoVote = false, VoteMode = "SHORTEST", Difficulty = "Normal" } }
 local configPath = "SAKIZU/Config/" .. tostring(game.PlaceId) .. "/configs.json"
 local lastSavedConfig = nil
 local configLoadFailed = false
@@ -223,6 +225,9 @@ if isfile then
 	local okFile, resultFile = pcall(isfile, configPath)
 	configExists = okFile and resultFile == true
 end
+if configExists and not readfile then
+	configLoadFailed = true
+end
 if configExists and readfile then
 	local ok, decoded = pcall(function()
 		return HttpService:JSONDecode(readfile(configPath))
@@ -250,6 +255,12 @@ if configExists and readfile then
 			if type(decoded.Custom.Offset) == "number" then
 				configState.Custom.Offset = math.clamp(math.floor(decoded.Custom.Offset + 0.5), -30, 30)
 			end
+		end
+		if type(decoded.Lobby) == "table" then
+			if type(decoded.Lobby.AutoJoin) == "boolean" then configState.Lobby.AutoJoin = decoded.Lobby.AutoJoin end
+			if type(decoded.Lobby.AutoVote) == "boolean" then configState.Lobby.AutoVote = decoded.Lobby.AutoVote end
+			if decoded.Lobby.VoteMode == "MOST VOTED" or decoded.Lobby.VoteMode == "POPULAR" then configState.Lobby.VoteMode = "MOST VOTED" end
+			if ({ Easy = true, Normal = true, Hard = true, Extreme = true, Legend = true, Fever = true })[decoded.Lobby.Difficulty] then configState.Lobby.Difficulty = decoded.Lobby.Difficulty end
 		end
 		if type(decoded.Target) == "table" then
 			if type(decoded.Target.Min) == "number" then
@@ -286,7 +297,7 @@ pcall(function()
 			table.insert(hosts, hui)
 		end
 	end
-	local playerGui = LocalPlayer:FindFirstChildOfClass("PlayerGui") or LocalPlayer:WaitForChild("PlayerGui", 5)
+	local playerGui = LocalPlayer and LocalPlayer:FindFirstChildOfClass("PlayerGui")
 	if playerGui and playerGui ~= hosts[1] then
 		table.insert(hosts, playerGui)
 	end
@@ -382,7 +393,7 @@ function UI.toggle(parent, text, y, initial, opts)
 	row.Activated:Connect(function()
 		set(not on, true)
 	end)
-	toggleVisual = set
+	return set
 end
 function UI.slider(parent, x, y, w, frac, opts, onRel)
 	local track = UI.button(parent, x, y, w, 24, {
@@ -595,7 +606,7 @@ function UI.footer(root)
 	end)
 end
 local ROOT_W = 224
-local ROOT_H = 252
+local ROOT_H = 284
 local root = UI.frame(gui, 20, 90, ROOT_W, ROOT_H,
 	{ BackgroundColor3 = DARK, BorderColor3 = LINE, BorderSizePixel = 2, Active = true, ZIndex = 10 })
 local rootScale = UI.new("UIScale", root)
@@ -632,6 +643,141 @@ iconBtn = UI.button(gui, 20, 90, 44, 44,
 	{ Name = "FloatIcon", BorderSizePixel = 2, Text = "S", TextSize = 20, Visible = false, ZIndex = 10 })
 UI.frame(iconBtn, 0, 0, nil, 2, { Size = UDim2.new(1, 0, 0, 2), BackgroundColor3 = WHITE })
 UI.footer(root)
+
+local refreshSlidersHook = nil
+local closeVoteDropdown = nil
+local mainFrame = UI.frame(root, 0, 32, nil, 252, { Size = UDim2.new(1, 0, 0, 252), BackgroundTransparency = 1, ZIndex = 1 })
+local lobbyFrame = UI.frame(root, 0, 32, nil, 252, { Size = UDim2.new(1, 0, 0, 252), BackgroundTransparency = 1, Visible = false, ZIndex = 30 })
+local mainTab = UI.button(root, 10, 36, 98, 24, { Text = "MAIN", BackgroundColor3 = WHITE, TextColor3 = DARK, BorderSizePixel = 0, Active = true, AutoButtonColor = false })
+local lobbyTab = UI.button(root, 116, 36, 98, 24, { Text = "LOBBY", BackgroundColor3 = HEAD, BorderSizePixel = 0, Active = true, AutoButtonColor = false })
+local function setTab(lobby)
+	if closeVoteDropdown then closeVoteDropdown() end
+	mainFrame.Visible = not lobby
+	lobbyFrame.Visible = lobby
+	mainTab.BackgroundColor3 = lobby and HEAD or WHITE
+	mainTab.TextColor3 = lobby and WHITE or DARK
+	lobbyTab.BackgroundColor3 = lobby and WHITE or HEAD
+	lobbyTab.TextColor3 = lobby and DARK or WHITE
+	if lobby then
+		root.Size = UDim2.fromOffset(ROOT_W, 224)
+	elseif refreshSlidersHook then
+		refreshSlidersHook()
+	end
+	fitScale()
+end
+table.insert(State.connections, mainTab.Activated:Connect(function() setTab(false) end))
+table.insert(State.connections, lobbyTab.Activated:Connect(function() setTab(true) end))
+local diffRow = UI.button(lobbyFrame, 10, 42, 260, 28, {
+	Size = UDim2.new(1, -20, 0, 28), BackgroundColor3 = HEAD, BorderSizePixel = 0, Active = true, AutoButtonColor = false })
+UI.new("UIStroke", diffRow, { Color = LINE, Thickness = 1 })
+UI.label(diffRow, "DIFFICULTY", 10, 0, 90, 28, {
+	TextXAlignment = Enum.TextXAlignment.Left, TextColor3 = GREY })
+local diffValue = UI.label(diffRow, configState.Lobby.Difficulty, 0, 0, 100, 28, {
+	Position = UDim2.new(1, -146, 0, 0), Size = UDim2.fromOffset(112, 28),
+	TextXAlignment = Enum.TextXAlignment.Right, TextColor3 = WHITE })
+local diffArrow = UI.label(diffRow, "v", 0, 0, 28, 28, {
+	Position = UDim2.new(1, -28, 0, 0), Size = UDim2.fromOffset(28, 28),
+	BackgroundColor3 = ROWHL, BackgroundTransparency = 0,
+	TextXAlignment = Enum.TextXAlignment.Center, TextColor3 = WHITE })
+local diffOptions = {}
+local diffOpen = false
+local diffBackdrop = UI.frame(lobbyFrame, 10, 70, nil, 182, {
+	Size = UDim2.new(1, -20, 0, 182), BackgroundColor3 = HEAD,
+	BorderSizePixel = 0, Visible = false, ZIndex = 19, Active = true })
+local function setDiffDropdown(open)
+	diffOpen = open == true
+	diffArrow.Text = diffOpen and "^" or "v"
+	root.Size = UDim2.fromOffset(ROOT_W, diffOpen and 320 or 224)
+	fitScale()
+	diffBackdrop.Visible = diffOpen
+	for _, option in ipairs(diffOptions) do option.Visible = diffOpen end
+end
+closeVoteDropdown = function() setDiffDropdown(false) end
+for i, name in ipairs({ "Easy", "Normal", "Hard", "Extreme", "Legend", "Fever" }) do
+	local option = UI.button(lobbyFrame, 10, 42 + i * 30, 260, 28, {
+		Size = UDim2.new(1, -20, 0, 28), Visible = false,
+		BackgroundColor3 = configState.Lobby.Difficulty == name and ROWHL or HEAD,
+		BorderSizePixel = 0, ZIndex = 20, Active = true, AutoButtonColor = false })
+	UI.new("UIStroke", option, { Color = LINE, Thickness = 1 })
+	UI.frame(option, 10, 11, 6, 6, {
+		BackgroundColor3 = WHITE, Visible = configState.Lobby.Difficulty == name, ZIndex = 21 })
+	UI.label(option, string.upper(name), 26, 0, 160, 28, {
+		Size = UDim2.new(1, -36, 1, 0), ZIndex = 21,
+		TextXAlignment = Enum.TextXAlignment.Left,
+		TextColor3 = configState.Lobby.Difficulty == name and WHITE or GREY })
+	table.insert(State.connections, option.Activated:Connect(function()
+		configState.Lobby.Difficulty = name
+		diffValue.Text = name
+		for j, other in ipairs(diffOptions) do
+			local selected = ({ "Easy", "Normal", "Hard", "Extreme", "Legend", "Fever" })[j] == name
+			other.BackgroundColor3 = selected and ROWHL or HEAD
+			other:FindFirstChildOfClass("Frame").Visible = selected
+			other:FindFirstChildOfClass("TextLabel").TextColor3 = selected and WHITE or GREY
+		end
+		setDiffDropdown(false)
+		saveConfig(true)
+		local network = ReplicatedStorage:FindFirstChild("Shared")
+		network = network and network:FindFirstChild("Services")
+		network = network and network:FindFirstChild("Network")
+		local remote = network and network:FindFirstChild("SetDifficulty")
+		if remote then pcall(function() remote:FireServer(name) end) end
+	end))
+	table.insert(diffOptions, option)
+end
+table.insert(State.connections, diffRow.Activated:Connect(function()
+	setDiffDropdown(not diffOpen)
+end))
+table.insert(State.connections, UserInputService.InputBegan:Connect(function(inp)
+	if not diffOpen or not root.Visible or not lobbyFrame.Visible then return end
+	if inp.UserInputType ~= Enum.UserInputType.MouseButton1 and inp.UserInputType ~= Enum.UserInputType.Touch then return end
+	local relX = (inp.Position.X - root.AbsolutePosition.X) / rootScale.Scale
+	local relY = (inp.Position.Y - root.AbsolutePosition.Y) / rootScale.Scale
+	if relX < 8 or relX > 216 or relY < 72 or relY > 284 then
+		setDiffDropdown(false)
+	end
+end))
+UI.toggle(lobbyFrame, "AUTO JOIN", 74, configState.Lobby.AutoJoin, { onSet = function(on)
+	configState.Lobby.AutoJoin = on
+	State.sitOutSent = false
+	saveConfig(true)
+end })
+UI.toggle(lobbyFrame, "AUTO VOTE", 100, configState.Lobby.AutoVote, { onSet = function(on)
+	configState.Lobby.AutoVote = on
+	saveConfig(true)
+end })
+local shortestBtn = UI.button(lobbyFrame, 10, 128, 98, 28, { Text = "SHORTEST", BorderSizePixel = 0, Active = true, AutoButtonColor = false })
+local popularBtn = UI.button(lobbyFrame, 116, 128, 98, 28, { Text = "MOST VOTED", BorderSizePixel = 0, Active = true, AutoButtonColor = false })
+local function refreshVoteMode()
+	shortestBtn.BackgroundColor3 = configState.Lobby.VoteMode == "SHORTEST" and WHITE or HEAD
+	shortestBtn.TextColor3 = configState.Lobby.VoteMode == "SHORTEST" and DARK or WHITE
+	popularBtn.BackgroundColor3 = configState.Lobby.VoteMode == "MOST VOTED" and WHITE or HEAD
+	popularBtn.TextColor3 = configState.Lobby.VoteMode == "MOST VOTED" and DARK or WHITE
+end
+table.insert(State.connections, shortestBtn.Activated:Connect(function()
+	configState.Lobby.VoteMode = "SHORTEST"
+	refreshVoteMode()
+	saveConfig(true)
+end))
+table.insert(State.connections, popularBtn.Activated:Connect(function()
+	configState.Lobby.VoteMode = "MOST VOTED"
+	refreshVoteMode()
+	saveConfig(true)
+end))
+refreshVoteMode()
+local function syncDifficulty()
+	local name = LocalPlayer:GetAttribute("ShowDifficulty")
+	if not ({ Easy = true, Normal = true, Hard = true, Extreme = true, Legend = true, Fever = true })[name] then return end
+	configState.Lobby.Difficulty = name
+	diffValue.Text = name
+	for j, other in ipairs(diffOptions) do
+		local selected = ({ "Easy", "Normal", "Hard", "Extreme", "Legend", "Fever" })[j] == name
+		other.BackgroundColor3 = selected and ROWHL or HEAD
+		other:FindFirstChildOfClass("Frame").Visible = selected
+		other:FindFirstChildOfClass("TextLabel").TextColor3 = selected and WHITE or GREY
+	end
+end
+syncDifficulty()
+table.insert(State.connections, LocalPlayer:GetAttributeChangedSignal("ShowDifficulty"):Connect(syncDifficulty))
 
 local vim = nil
 pcall(function() vim = game:GetService("VirtualInputManager") end)
@@ -765,12 +911,11 @@ local function setMode(on, userAction)
 		State.preJudgedBefore = math.max(State.preJudgedBefore, State.lastSongTime + 0.03)
 	end
 end
-UI.toggle(root, "AUTO PLAY", 42, configState.AutoPlay,
+toggleVisual = UI.toggle(mainFrame, "AUTO PLAY", 42, configState.AutoPlay,
 	{ onSet = function(v) setMode(v, true) end })
 local dropdownOpen = false
-local refreshSlidersHook = nil
 local rangeRow = nil
-local presetRow = UI.button(root, 10, 70, 260, 28, {
+local presetRow = UI.button(mainFrame, 10, 70, 260, 28, {
 	Size = UDim2.new(1, -20, 0, 28), BackgroundColor3 = HEAD, BorderSizePixel = 0, Active = true, AutoButtonColor = false })
 UI.new("UIStroke", presetRow, { Color = LINE, Thickness = 1 })
 UI.label(presetRow, "PRESET", 10, 0, 70, 28, {
@@ -789,18 +934,18 @@ local function setDropdown(open)
 	dropdownOpen = open == true
 	presetArrow.Text = dropdownOpen and "^" or "v"
 	root.Size = UDim2.fromOffset(ROOT_W,
-		(configState.Preset == "SCORE" and not dropdownOpen) and 176 or ROOT_H)
+		(configState.Preset == "SCORE" and not dropdownOpen) and 208 or ROOT_H)
 	fitScale()
 	for _, option in ipairs(presetOptions) do
 		option.Visible = dropdownOpen
 	end
 	if presetShadow then presetShadow.Visible = dropdownOpen end
 end
-presetShadow = UI.frame(root, 14, 104, nil, 120, {
-	Size = UDim2.new(1, -20, 0, 120), BackgroundColor3 = Color3.fromRGB(0, 0, 0),
-	BackgroundTransparency = 0.45, BorderSizePixel = 0, Visible = false, ZIndex = 19 })
+presetShadow = UI.frame(mainFrame, 10, 98, nil, 124, {
+	Size = UDim2.new(1, -20, 0, 124), BackgroundColor3 = HEAD,
+	BorderSizePixel = 0, Visible = false, ZIndex = 19, Active = true })
 for i, name in ipairs({ "FLAWLESS", "HUMANIZE", "CUSTOM", "SCORE" }) do
-	local option = UI.button(root, 10, 70 + i * 30, 260, 28, {
+	local option = UI.button(mainFrame, 10, 70 + i * 30, 260, 28, {
 		Size = UDim2.new(1, -20, 0, 28), Visible = false,
 		BackgroundColor3 = configState.Preset == name and ROWHL or HEAD, BorderSizePixel = 0, ZIndex = 20, Active = true, AutoButtonColor = false })
 	UI.new("UIStroke", option, { Color = LINE, Thickness = 1 })
@@ -829,6 +974,8 @@ for i, name in ipairs({ "FLAWLESS", "HUMANIZE", "CUSTOM", "SCORE" }) do
 		end
 		setDropdown(false)
 		if refreshSlidersHook then refreshSlidersHook() end
+		State.lastSliderValue = nil
+		if State.reassignTargets then State.reassignTargets() end
 		saveConfig(true)
 	end)
 	table.insert(presetOptions, option)
@@ -846,7 +993,7 @@ table.insert(State.connections, UserInputService.InputBegan:Connect(function(inp
 	end
 	local relX = (inp.Position.X - root.AbsolutePosition.X) / rootScale.Scale
 	local relY = (inp.Position.Y - root.AbsolutePosition.Y) / rootScale.Scale
-	if relX < 8 or relX > 216 or relY < 68 or relY > 222 then
+	if relX < 8 or relX > 216 or relY < 100 or relY > 254 then
 		setDropdown(false)
 	end
 end))
@@ -869,7 +1016,7 @@ end
 local function refreshSliders()
 	local params = currentParams()
 	local isTarget = configState.Preset == "SCORE"
-	root.Size = UDim2.fromOffset(ROOT_W, (isTarget and not dropdownOpen) and 176 or ROOT_H)
+	root.Size = UDim2.fromOffset(ROOT_W, (isTarget and not dropdownOpen) and 208 or ROOT_H)
 	if rangeRow then
 		rangeRow.label.Visible = isTarget
 		rangeRow.value.Visible = isTarget
@@ -890,16 +1037,16 @@ local function refreshSliders()
 	end
 end
 local function makeSetting(label, y, key, minValue, maxValue, format)
-	local labelLabel = UI.label(root, label, 10, y, 44, 24, {
+	local labelLabel = UI.label(mainFrame, label, 10, y, 44, 24, {
 		TextXAlignment = Enum.TextXAlignment.Left, TextColor3 = GREY })
-	local valueLabel = UI.label(root, "", 0, y, 44, 24, {
+	local valueLabel = UI.label(mainFrame, "", 0, y, 44, 24, {
 		Position = UDim2.new(1, -54, 0, y), Size = UDim2.fromOffset(44, 24),
 		TextXAlignment = Enum.TextXAlignment.Right, TextColor3 = WHITE })
 	local entry = {
 		key = key, min = minValue, max = maxValue, format = format,
 		labelLabel = labelLabel, valueLabel = valueLabel }
 	local params = currentParams()
-	local slider = UI.slider(root, 54, y, 112, (params[key] - minValue) / (maxValue - minValue),
+	local slider = UI.slider(mainFrame, 54, y, 112, (params[key] - minValue) / (maxValue - minValue),
 		{ scale = function() return rootScale.Scale end }, function(rel)
 			if dropdownOpen then
 				return
@@ -917,6 +1064,10 @@ local function makeSetting(label, y, key, minValue, maxValue, format)
 			end
 			configState.Custom[entry.key] = value
 			valueLabel.Text = format(value)
+			if State.lastSliderValue ~= entry.key .. value then
+				State.lastSliderValue = entry.key .. value
+				if State.reassignTargets then State.reassignTargets() end
+			end
 			saveConfig(true)
 		end)
 	entry.slider = slider
@@ -926,12 +1077,12 @@ makeSetting("GREAT", 108, "Great", 0, 30, function(v) return v .. "%" end)
 makeSetting("GOOD", 136, "Good", 0, 15, function(v) return v .. "%" end)
 makeSetting("JITTER", 164, "Jitter", 0, 30, function(v) return v .. "ms" end)
 makeSetting("OFFSET", 192, "Offset", -30, 30, function(v) return (v > 0 and "+" or "") .. v .. "ms" end)
-local rangeLabel = UI.label(root, "RANGE", 10, 108, 44, 24, {
+local rangeLabel = UI.label(mainFrame, "RANGE", 10, 108, 44, 24, {
 	TextXAlignment = Enum.TextXAlignment.Left, TextColor3 = GREY, Visible = false })
-local rangeValue = UI.label(root, "", 0, 108, 44, 24, {
+local rangeValue = UI.label(mainFrame, "", 0, 108, 44, 24, {
 	Position = UDim2.new(1, -54, 0, 108), Size = UDim2.fromOffset(44, 24),
 	TextXAlignment = Enum.TextXAlignment.Right, TextColor3 = WHITE, Visible = false })
-local rangeSlider = UI.rangeSlider(root, 54, 108, 112,
+local rangeSlider = UI.rangeSlider(mainFrame, 54, 108, 112,
 	(configState.Target.Min - 50) / 50, (configState.Target.Max - 50) / 50,
 	{ scale = function() return rootScale.Scale end }, function(lo, hi)
 		if dropdownOpen then return end
@@ -1044,13 +1195,13 @@ table.insert(State.connections, UserInputService.InputBegan:Connect(function(inp
 	if relX < 0 or relX > ROOT_W or relY < 0 or relY > root.AbsoluteSize.Y / rootScale.Scale then
 		return
 	end
-	if relY >= 40 and relY <= 100 and relX >= 8 and relX <= 216 then
+	if relY >= 36 and relY <= 132 and relX >= 8 and relX <= 216 then
 		return
 	end
-	if dropdownOpen and relY >= 100 and relY <= 222 and relX >= 8 and relX <= 216 then
+	if dropdownOpen and relY >= 132 and relY <= 254 and relX >= 8 and relX <= 216 then
 		return
 	end
-	if relY >= 106 and relY <= 218 and relX >= 52 and relX <= 168 then
+	if relY >= 72 and relY <= 284 and relX >= 8 and relX <= 216 then
 		return
 	end
 	if relY < 34 and relX >= 162 then
@@ -1125,17 +1276,18 @@ task.spawn(function()
 		return
 	end
 	local okC, resC = pcall(require, configMod)
-	local okD, resD = pcall(require, danceUtilMod)
 	if not okC or type(resC) ~= "table" then
 		return
 	end
-	if not okD or type(resD) ~= "table" or type(resD.BuildChart) ~= "function" then
-		return
-	end
-	Config, DanceUtil = resC, resD
+	Config = resC
 	if Config.Dance == nil or Config.Songs == nil then
 		pcall(function() Config.OnInitialized() end)
 	end
+	local okD, resD = pcall(require, danceUtilMod)
+	if not okD or type(resD) ~= "table" or type(resD.BuildChart) ~= "function" then
+		return
+	end
+	DanceUtil = resD
 	if not Config.Dance or not Config.Songs or not Config.Songs.ById then
 		return
 	end
@@ -1189,7 +1341,7 @@ task.spawn(function()
 	end
 	State.highway = highway
 	State.refreshLaneKeys()
-	local scoreCard = highway:WaitForChild("ScoreCard", 10)
+	local scoreCard = highway:FindFirstChild("ScoreCard") or (danceUi and danceUi:FindFirstChild("ShowBar") and danceUi.ShowBar:FindFirstChild("ScoreCard"))
 	if not State.alive then return end
 	if scoreCard then State.accuracyLabel = scoreCard:FindFirstChild("Accuracy") end
 	State.refreshLaneKeys()
@@ -1301,23 +1453,143 @@ local function buildChart(frame)
 	for i = State.ptr, #chart do
 		if chart[i].IsTail then tailTotal += 1 else pressTotal += 1 end
 	end
+	for i = 1, State.ptr - 1 do
+		if chart[i].IsTail then chart[i].TargetCounted = true end
+	end
+	local joinedKey = tostring(frame.songStart) .. ":" .. tostring(joinedAt)
 	local oldPlan = State.targetPlan
-	if oldPlan and oldPlan.songStart == frame.songStart then
+	if oldPlan and oldPlan.joinedKey == joinedKey then
 		oldPlan.remainingPress = pressTotal
 		oldPlan.remainingTails = tailTotal
+		oldPlan.totalJudged = oldPlan.pressedDone + oldPlan.tailsDone + (oldPlan.pendingDrop or 0) + pressTotal + tailTotal
 		oldPlan.projectedWeight = oldPlan.expectedDoneWeight
 		oldPlan.windowScale = windowScale
 	else
+		local judgedBefore, pressBefore, tailBefore, futureDrop = 0, 0, 0, 0
+		for i = 1, State.ptr - 1 do
+			local entry = chart[i]
+			if type(joinedAt) ~= "number" or entry.StartTime >= joinedAt + 0.1 then
+				if entry.Time < songTimeNow then
+					judgedBefore += 1
+					if entry.IsTail then tailBefore += 1 else pressBefore += 1 end
+				else
+					futureDrop += 1
+				end
+			end
+		end
+		local weightBefore = judgedBefore
+		if judgedBefore > 0 and State.accuracyLabel then
+			local acc = tonumber((State.accuracyLabel.Text or ""):match("([%d%.]+)"))
+			if acc then weightBefore = acc / 100 * judgedBefore end
+		end
 		State.targetPlan = {
-			songStart = frame.songStart,
-			totalJudged = pressTotal + tailTotal,
+			songStart = frame.songStart, joinedKey = joinedKey,
+			totalJudged = judgedBefore + futureDrop + pressTotal + tailTotal,
 			remainingPress = pressTotal, remainingTails = tailTotal,
-			pressedDone = 0, tailsDone = 0,
-			expectedDoneWeight = 0, projectedWeight = 0, windowScale = windowScale,
+			pressedDone = pressBefore, tailsDone = tailBefore,
+			expectedDoneWeight = weightBefore, projectedWeight = weightBefore,
+			windowScale = windowScale, pendingDrop = futureDrop, pendingUntil = threshold,
 		}
 	end
 	State.refreshLaneKeys()
 	return true
+end
+
+task.spawn(function()
+	local lastJoin, lastVote, voteSince, lastVoteKey = 0, 0, nil, nil
+	while State.alive do
+		task.wait(0.25)
+		if State.modulesReady and (configState.Lobby.AutoJoin or configState.Lobby.AutoVote) then
+			local frame = readFrame()
+			local network = ReplicatedStorage:FindFirstChild("Shared")
+			network = network and network:FindFirstChild("Services")
+			network = network and network:FindFirstChild("Network")
+			if frame and network then
+				if configState.Lobby.AutoJoin and not amIDancing()
+					and os.clock() - lastJoin >= 1 then
+					if not State.sitOutSent then
+						local sitOut = network:FindFirstChild("SetSitOut")
+						if sitOut then
+							State.sitOutSent = true
+							pcall(function() sitOut:FireServer(false) end)
+						end
+					end
+					local ds = State.danceState
+					local musicTime = frame.songStart and (workspace:GetServerTimeNow() - frame.songStart) or -999
+					if ds and ds:GetAttribute("SoloActive") == nil and frame.song
+						and (frame.phase == "Lineup" or frame.phase == "Playing")
+						and ds:GetAttribute("JoinOpen") == true
+						and musicTime <= frame.playTime - Config.Dance.Crew.JoinMinLeft - 0.5 then
+						local join = network:FindFirstChild("JoinDance")
+						if join then
+							lastJoin = os.clock()
+							pcall(function() join:FireServer() end)
+						end
+					end
+				end
+				if configState.Lobby.AutoVote and frame.phase == "Vote" and State.danceState then
+					voteSince = voteSince or os.clock()
+					local options = string.split(State.danceState:GetAttribute("VoteOptions") or "", ",")
+					local best, bestScore = nil, nil
+					for i, id in ipairs(options) do
+						local song = Config.Songs.ById[id]
+						if song then
+							local score
+							if configState.Lobby.VoteMode == "MOST VOTED" then
+								score = -(State.danceState:GetAttribute("Votes" .. i) or 0)
+							else
+								score = (song.Bpm or 999) / (song.NoteStep or 1)
+							end
+							if not bestScore or score < bestScore then
+								best, bestScore = i, score
+							end
+						end
+					end
+					local totalVotes = 0
+					for i = 1, #options do
+						totalVotes += State.danceState:GetAttribute("Votes" .. i) or 0
+					end
+					local ready = configState.Lobby.VoteMode ~= "MOST VOTED"
+						or totalVotes > 0 or os.clock() - voteSince >= 5
+					local key = table.concat(options, ",") .. ":" .. tostring(best)
+					if best and ready and key ~= lastVoteKey and os.clock() - lastVote >= 0.25 then
+						local vote = network:FindFirstChild("VoteSong")
+						if vote then
+							lastVote, lastVoteKey = os.clock(), key
+							pcall(function() vote:FireServer(best) end)
+						end
+					end
+				else
+					voteSince, lastVoteKey = nil, nil
+				end
+			end
+		end
+	end
+end)
+
+function State.reassignTargets()
+	if not State.chart or not State.targetPlan then return end
+	local params = (configState.Preset == "CUSTOM" or configState.Preset == "SCORE")
+		and configState.Custom or LOGIC.PRESETS[configState.Preset]
+	local remaining = 0
+	for i = State.ptr, #State.chart do
+		local note = State.chart[i]
+		if not note.IsTail and not note.Processed then
+			remaining += 1
+			note.TargetWeight = nil
+			if configState.Preset == "SCORE" then
+				note.TargetDelta = nil
+			else
+				local prevGap = note.PrevSameLaneTime and (note.Time - note.PrevSameLaneTime) or nil
+				local nextGap = note.NextSameLaneTime and (note.NextSameLaneTime - note.Time) or nil
+				note.TargetDelta = LOGIC.presetTarget(configState.Preset, params, note.Drift or 0,
+					gauss(), math.random(), math.random() < 0.5 and -1 or 1,
+					State.targetPlan.windowScale, prevGap, nextGap)
+			end
+		end
+	end
+	State.targetPlan.remainingPress = remaining
+	State.targetPlan.projectedWeight = State.targetPlan.expectedDoneWeight
 end
 
 table.insert(State.connections, RunService.Heartbeat:Connect(function(dt)
@@ -1355,7 +1627,7 @@ table.insert(State.connections, RunService.Heartbeat:Connect(function(dt)
 		tostring(frame.songStart), tostring(joinedAt),
 		tostring(LocalPlayer:GetAttribute("ShowDifficulty")),
 		tostring(LocalPlayer:GetAttribute("ShowTouchChart")),
-		table.concat(soloKey, "|"), configState.Preset,
+		table.concat(soloKey, "|"),
 	}, "|")
 	if key ~= State.chartKey and os.clock() >= State.chartRetryAt then
 		local newSong = State.songStartSeen ~= frame.songStart
@@ -1385,6 +1657,15 @@ table.insert(State.connections, RunService.Heartbeat:Connect(function(dt)
 	end
 
 	if not State.chart then return end
+	local fellAtEarly = character and character:GetAttribute("FellAt")
+	if type(fellAtEarly) == "number" then
+		local fallCfgEarly = Config.Dance.Fall
+		local fallTotalEarly = fallCfgEarly.FallTime + fallCfgEarly.LieTime + fallCfgEarly.GetUpTime
+		local nowEarly = workspace:GetServerTimeNow()
+		if fellAtEarly - 1 <= nowEarly and nowEarly <= fellAtEarly + fallTotalEarly + 30 then
+			State.lastFall = { start = fellAtEarly - frame.songStart, total = fallTotalEarly, songStart = frame.songStart }
+		end
+	end
 
 	local modeOn = State.toggles.PERFECT
 	if not modeOn then
@@ -1407,7 +1688,7 @@ table.insert(State.connections, RunService.Heartbeat:Connect(function(dt)
 		if not State.accuracyLabel or not State.accuracyLabel.Parent then
 			local playerGui = LocalPlayer:FindFirstChildOfClass("PlayerGui")
 			local danceUi = playerGui and playerGui:FindFirstChild("DanceUI")
-			local scoreCard = danceUi and danceUi:FindFirstChild("ScoreCard")
+			local scoreCard = danceUi and (danceUi:FindFirstChild("ScoreCard") or (danceUi:FindFirstChild("ShowBar") and danceUi.ShowBar:FindFirstChild("ScoreCard")))
 			State.accuracyLabel = scoreCard and scoreCard:FindFirstChild("Accuracy") or nil
 		end
 	end
@@ -1416,7 +1697,7 @@ table.insert(State.connections, RunService.Heartbeat:Connect(function(dt)
 	local windowScale = difficulty.WindowScale or 1
 	local earlyLateWindow = Config.Dance.EarlyLate.Window * windowScale
 	local lead = LOGIC.clamp(State.frameEma * 0.9, 0.006, 0.03)
-	local safeWindow = math.max(0.05, earlyLateWindow - lead - State.frameEma)
+	local safeWindow = math.max(0.05, earlyLateWindow - 0.005)
 
 	local fellAt = character and character:GetAttribute("FellAt")
 	if type(fellAt) == "number" then
@@ -1436,6 +1717,10 @@ table.insert(State.connections, RunService.Heartbeat:Connect(function(dt)
 	local chart = State.chart
 	if State.targetPlan then
 		local plan = State.targetPlan
+		if plan.pendingDrop and plan.pendingDrop > 0 and songTime >= (plan.pendingUntil or 0) then
+			plan.pressedDone += plan.pendingDrop
+			plan.pendingDrop = 0
+		end
 		for _, entry in ipairs(chart) do
 			if entry.IsTail and not entry.TargetCounted and entry.Time <= songTime then
 				entry.TargetCounted = true
@@ -1463,7 +1748,7 @@ table.insert(State.connections, RunService.Heartbeat:Connect(function(dt)
 			local upcoming = chart[i]
 			if upcoming.Time - songTime > 0.4 then break end
 			if upcoming.IsTail then
-			elseif upcoming.TargetDelta == nil and upcoming.StartTime >= State.preJudgedBefore
+			elseif not upcoming.Processed and upcoming.TargetDelta == nil and upcoming.StartTime >= State.preJudgedBefore
 				and not LOGIC.isFallSkip(upcoming.StartTime, fallStartSong, fallTotal) then
 				local actualWeight = plan.projectedWeight
 				local judgedEstimate = plan.pressedDone + plan.tailsDone
@@ -1479,6 +1764,9 @@ table.insert(State.connections, RunService.Heartbeat:Connect(function(dt)
 				local tier = LOGIC.targetTier(required, math.random())
 				local prevGap = upcoming.PrevSameLaneTime and (upcoming.Time - upcoming.PrevSameLaneTime) or nil
 				local nextGap = upcoming.NextSameLaneTime and (upcoming.NextSameLaneTime - upcoming.Time) or nil
+				if tier == "EarlyLate" and ((prevGap and prevGap < 0.35) or (nextGap and nextGap < 0.35)) then
+					tier = "Good"
+				end
 				upcoming.TargetDelta = LOGIC.tierTarget(tier, upcoming.Drift or 0, gauss(),
 					math.random() < 0.5 and -1 or 1, plan.windowScale, prevGap, nextGap,
 					14, 0)
@@ -1511,30 +1799,36 @@ table.insert(State.connections, RunService.Heartbeat:Connect(function(dt)
 			plan.totalJudged = math.max(0, plan.totalJudged - 1)
 		end
 	end
-	while State.ptr <= #chart do
-		local note = chart[State.ptr]
-		if note.IsTail then
-			State.ptr += 1
-			continue
-		end
-		if note.StartTime < State.preJudgedBefore then
-			planSkip(note, false)
-			State.ptr += 1
-			continue
-		end
+	local segment = {}
+	for i = State.ptr, math.min(#chart, State.ptr + 24) do
+		if not chart[i].IsTail then table.insert(segment, chart[i]) end
+	end
+	table.sort(segment, function(a, b)
+		return a.Time + (a.TargetDelta or 0) < b.Time + (b.TargetDelta or 0)
+	end)
+	local segmentIndex = 1
+	while segmentIndex <= #segment do
+		local note = segment[segmentIndex]
+		segmentIndex += 1
+		if note.Processed then continue end
 		if type(joinedAt) == "number" and note.StartTime < joinedAt then
 			planSkip(note, false)
-			State.ptr += 1
+			note.Processed = true
 			continue
 		end
 		if LOGIC.isFallSkip(note.StartTime, fallStartSong, fallTotal) then
 			planSkip(note, false)
-			State.ptr += 1
+			note.Processed = true
+			continue
+		end
+		if note.StartTime < State.preJudgedBefore then
+			planSkip(note, true)
+			note.Processed = true
 			continue
 		end
 		local decision = LOGIC.pressDecision(songTime, note.Time, note.TargetDelta or 0, lead, safeWindow)
-		if decision == "wait" then break end
-		State.ptr += 1
+		if decision == "wait" then continue end
+		note.Processed = true
 		if decision == "skip-late" then
 			planSkip(note, true)
 			continue
@@ -1565,6 +1859,9 @@ table.insert(State.connections, RunService.Heartbeat:Connect(function(dt)
 		else
 			scheduleRelease(note.Lane, token, LOGIC.tapReleaseTime(songTime, note.NextSameLaneTime))
 		end
+	end
+	while State.ptr <= #chart and (chart[State.ptr].IsTail or chart[State.ptr].Processed) do
+		State.ptr += 1
 	end
 
 end))
