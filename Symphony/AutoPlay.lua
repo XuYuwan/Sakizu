@@ -249,13 +249,13 @@ function LOGIC.masteryPickLocked(cands, lockedPage, seatedPage)
 	local reason = nil
 	if lockedPage then
 		local locked = byPage[lockedPage]
-		if locked and not locked.locked then
+		if locked and not locked.locked and (tonumber(locked.stars) or 0) < 5 then
 			return locked, lockedPage, "locked"
 		end
-		reason = locked and "lock-locked" or "lock-maxed"
+		reason = locked and ((tonumber(locked.stars) or 0) >= 5 and "lock-maxed" or "lock-locked") or "lock-maxed"
 		lockedPage = nil
 	end
-	if seatedPage and byPage[seatedPage] and not byPage[seatedPage].locked then
+	if seatedPage and byPage[seatedPage] and not byPage[seatedPage].locked and (tonumber(byPage[seatedPage].stars) or 0) < 5 then
 		return byPage[seatedPage], seatedPage, reason or "seated-lock"
 	end
 	local best = nil
@@ -266,9 +266,72 @@ function LOGIC.masteryPickLocked(cands, lockedPage, seatedPage)
 		end
 	end
 	if not best then
-		return cands[1], nil, reason or "locked-only"
+		for _, c in ipairs(cands) do
+			if (tonumber(c.stars) or 0) < 5 then return c, nil, reason or "locked-only" end
+		end
+		return cands[1], nil, reason or "complete"
 	end
 	return best, best.page, reason or "initial"
+end
+LOGIC.MASTERY_DROPDOWN = {
+	X = 10, Y = 68, W = 204, H = 24,
+	LabelX = 8, LabelW = 48, ValueX = 58, ValueW = 118,
+	ArrowX = 180, ArrowW = 24,
+	ListY = 94, ListH = 128, OptionW = 196, OptionH = 24,
+	RootH = 380, PageH = 286, HopToggleY = 32, HopY = 248,
+}
+function LOGIC.validMasterySelect(select, pages)
+	if select == "AUTO" then return "AUTO" end
+	if type(select) == "string" and type(pages) == "table" then
+		for _, page in ipairs(pages) do
+			if page == select then return select end
+		end
+	end
+	return "AUTO"
+end
+function LOGIC.masterySelectLabel(select, target, pages)
+	select = LOGIC.validMasterySelect(select, pages)
+	if select ~= "AUTO" then return string.upper(select) end
+	if target then return "AUTO (" .. string.upper(tostring(target)) .. ")" end
+	return "AUTO (ALL MAX)"
+end
+function LOGIC.masteryOptionRow(name, select, target, starsOf, pages)
+	local selected = name == LOGIC.validMasterySelect(select, pages)
+	local left = name == "AUTO" and "AUTO" or string.upper(tostring(name))
+	if selected then left = "\u{2713} " .. left end
+	local right
+	if name == "AUTO" then
+		right = target and string.upper(tostring(target)) or "ALL MAX"
+	else
+		local stars = type(starsOf) == "table" and tonumber(starsOf[name]) or 0
+		right = math.clamp(math.floor(stars or 0), 0, 5) .. "/5"
+	end
+	return left, right, selected
+end
+function LOGIC.hopServersUrl(placeId)
+	return "https://games.roblox.com/v1/games/" .. tostring(placeId) .. "/servers/Public?sortOrder=Asc&limit=100"
+end
+function LOGIC.hopGuard(f)
+	f = type(f) == "table" and f or {}
+	if not f.on then return false, "mastery-off" end
+	if f.pending then return false, "hop-pending" end
+	if f.busy then return false, "hop-busy" end
+	if f.force then return true, "force" end
+	if f.seatedProgress then return false, "seated-progress" end
+	if f.freeSeat then return false, "free-seat" end
+	if not f.manual and not f.autoHop then return false, "auto-hop-off" end
+	if f.backoff then return false, "backoff" end
+	return true, "ok"
+end
+function LOGIC.masteryPickSelect(cands, select, lockedPage, seatedPage, pages)
+	select = LOGIC.validMasterySelect(select, pages)
+	if select ~= "AUTO" then
+		for _, c in ipairs(cands or {}) do
+			if c.page == select then return c, select, "manual" end
+		end
+		return nil, select, "manual-missing"
+	end
+	return LOGIC.masteryPickLocked(cands, lockedPage, seatedPage)
 end
 function LOGIC.hopCandidates(servers, currentJobId, tried)
 	local triedSet = {}
@@ -555,13 +618,13 @@ function LOGIC.masteryPickLocked(cands, lockedPage, seatedPage)
 	local reason = nil
 	if lockedPage then
 		local locked = byPage[lockedPage]
-		if locked and not locked.locked then
+		if locked and not locked.locked and (tonumber(locked.stars) or 0) < 5 then
 			return locked, lockedPage, "locked"
 		end
-		reason = locked and "lock-locked" or "lock-maxed"
+		reason = locked and ((tonumber(locked.stars) or 0) >= 5 and "lock-maxed" or "lock-locked") or "lock-maxed"
 		lockedPage = nil
 	end
-	if seatedPage and byPage[seatedPage] and not byPage[seatedPage].locked then
+	if seatedPage and byPage[seatedPage] and not byPage[seatedPage].locked and (tonumber(byPage[seatedPage].stars) or 0) < 5 then
 		return byPage[seatedPage], seatedPage, reason or "seated-lock"
 	end
 	local best = nil
@@ -572,9 +635,72 @@ function LOGIC.masteryPickLocked(cands, lockedPage, seatedPage)
 		end
 	end
 	if not best then
-		return cands[1], nil, reason or "locked-only"
+		for _, c in ipairs(cands) do
+			if (tonumber(c.stars) or 0) < 5 then return c, nil, reason or "locked-only" end
+		end
+		return cands[1], nil, reason or "complete"
 	end
 	return best, best.page, reason or "initial"
+end
+LOGIC.MASTERY_DROPDOWN = {
+	X = 10, Y = 68, W = 204, H = 24,
+	LabelX = 8, LabelW = 48, ValueX = 58, ValueW = 118,
+	ArrowX = 180, ArrowW = 24,
+	ListY = 94, ListH = 128, OptionW = 196, OptionH = 24,
+	RootH = 380, PageH = 286, HopToggleY = 32, HopY = 248,
+}
+function LOGIC.validMasterySelect(select, pages)
+	if select == "AUTO" then return "AUTO" end
+	if type(select) == "string" and type(pages) == "table" then
+		for _, page in ipairs(pages) do
+			if page == select then return select end
+		end
+	end
+	return "AUTO"
+end
+function LOGIC.masterySelectLabel(select, target, pages)
+	select = LOGIC.validMasterySelect(select, pages)
+	if select ~= "AUTO" then return string.upper(select) end
+	if target then return "AUTO (" .. string.upper(tostring(target)) .. ")" end
+	return "AUTO (ALL MAX)"
+end
+function LOGIC.masteryOptionRow(name, select, target, starsOf, pages)
+	local selected = name == LOGIC.validMasterySelect(select, pages)
+	local left = name == "AUTO" and "AUTO" or string.upper(tostring(name))
+	if selected then left = "\u{2713} " .. left end
+	local right
+	if name == "AUTO" then
+		right = target and string.upper(tostring(target)) or "ALL MAX"
+	else
+		local stars = type(starsOf) == "table" and tonumber(starsOf[name]) or 0
+		right = math.clamp(math.floor(stars or 0), 0, 5) .. "/5"
+	end
+	return left, right, selected
+end
+function LOGIC.hopServersUrl(placeId)
+	return "https://games.roblox.com/v1/games/" .. tostring(placeId) .. "/servers/Public?sortOrder=Asc&limit=100"
+end
+function LOGIC.hopGuard(f)
+	f = type(f) == "table" and f or {}
+	if not f.on then return false, "mastery-off" end
+	if f.pending then return false, "hop-pending" end
+	if f.busy then return false, "hop-busy" end
+	if f.force then return true, "force" end
+	if f.seatedProgress then return false, "seated-progress" end
+	if f.freeSeat then return false, "free-seat" end
+	if not f.manual and not f.autoHop then return false, "auto-hop-off" end
+	if f.backoff then return false, "backoff" end
+	return true, "ok"
+end
+function LOGIC.masteryPickSelect(cands, select, lockedPage, seatedPage, pages)
+	select = LOGIC.validMasterySelect(select, pages)
+	if select ~= "AUTO" then
+		for _, c in ipairs(cands or {}) do
+			if c.page == select then return c, select, "manual" end
+		end
+		return nil, select, "manual-missing"
+	end
+	return LOGIC.masteryPickLocked(cands, lockedPage, seatedPage)
 end
 function LOGIC.hopCandidates(servers, currentJobId, tried)
 	local triedSet = {}
@@ -681,8 +807,8 @@ local State = {
 	submittedRound = nil,
 	gameThreshold = nil,
 	buildSeq = 0,
-	autoPlayVisual = nil, masteryVisual = nil, setMastery = nil, masteryHopNow = nil, masteryEvaluate = nil, modulesRef = nil,
-	mastery = { on = false, votedKey = nil, hopBusy = false, hopBackoffUntil = 0, hopFails = 0, waitAudienceSet = false, lastSeatFire = {}, lastPayload = nil, lastSongId = nil, lastSongLen = nil, songFetchSeq = 0, songFetchingId = nil, songFailedId = nil, votedRound = nil, diffLastFire = 0, songDurText = nil, songTitleCache = {} },
+	autoPlayVisual = nil, masteryVisual = nil, setMastery = nil, masteryHopNow = nil, masteryEvaluate = nil, refreshMasterySelect = nil, setMasterySelect = nil, setHopButtonText = nil, modulesRef = nil,
+	mastery = { on = false, target = nil, activeSelect = nil, pageStars = {}, allTakenSince = nil, hopArmUntil = 0, hopPending = nil, hopGen = 0, votedKey = nil, hopBusy = false, hopBackoffUntil = 0, hopFails = 0, waitAudienceSet = false, lastSeatFire = {}, lastPayload = nil, lastSongId = nil, lastSongLen = nil, songFetchSeq = 0, songFetchingId = nil, songFailedId = nil, votedRound = nil, diffLastFire = 0, songDurText = nil, songTitleCache = {} },
 }
 genv.SAKIZU_SYMPHONY_V1 = State
 local TweenService = game:GetService("TweenService")
@@ -695,7 +821,7 @@ local HEAD = Color3.fromRGB(22, 22, 22)
 local ROWHL = Color3.fromRGB(30, 30, 30)
 local LINE = Color3.fromRGB(58, 58, 58)
 local PX = Enum.Font.Arcade
-local configState = { AutoPlay = false, Preset = "FLAWLESS", Custom = { Good = 8, Miss = 0, Jitter = 14, Offset = 0 }, Target = { Min = 88, Max = 92 }, AutoMastery = false, Subtab = "MAIN", MasteryDone = {}, TriedJobs = {}, MasterySaved = nil, MasteryLock = nil }
+local configState = { AutoPlay = false, Preset = "FLAWLESS", Custom = { Good = 8, Miss = 0, Jitter = 14, Offset = 0 }, Target = { Min = 88, Max = 92 }, AutoMastery = false, AutoServerHop = false, MasterySelect = "AUTO", Subtab = "MAIN", MasteryDone = {}, TriedJobs = {}, MasterySaved = nil, MasteryLock = nil }
 local configPath = "SAKIZU/Config/" .. tostring(game.PlaceId) .. "/configs.json"
 local lastSavedConfig = nil
 local configLoadFailed = false
@@ -768,6 +894,8 @@ if configExists and readfile then
 			end
 		end
 		if type(decoded.AutoMastery) == "boolean" then configState.AutoMastery = decoded.AutoMastery end
+		if type(decoded.AutoServerHop) == "boolean" then configState.AutoServerHop = decoded.AutoServerHop end
+		if type(decoded.MasterySelect) == "string" and decoded.MasterySelect ~= "" then configState.MasterySelect = decoded.MasterySelect end
 		if decoded.Subtab == "MAIN" or decoded.Subtab == "MASTERY" then configState.Subtab = decoded.Subtab end
 		if type(decoded.MasteryDone) == "table" then
 			for page, songs in pairs(decoded.MasteryDone) do
@@ -1130,7 +1258,7 @@ function UI.footer(root)
 end
 local ROOT_W = 224
 local ROOT_H = 280
-local MASTERY_H = 326
+local MASTERY_H = LOGIC.MASTERY_DROPDOWN.RootH
 local SCORE_H = 204
 local root = UI.frame(gui, 20, 90, ROOT_W, ROOT_H,
 	{ BackgroundColor3 = DARK, BorderColor3 = LINE, BorderSizePixel = 2, Active = true, ZIndex = 10 })
@@ -1169,7 +1297,7 @@ iconBtn = UI.button(gui, 20, 90, 44, 44,
 UI.frame(iconBtn, 0, 0, nil, 2, { Size = UDim2.new(1, 0, 0, 2), BackgroundColor3 = WHITE })
 UI.footer(root)
 local mainPage = UI.frame(root, 0, 60, ROOT_W, 184, { BackgroundTransparency = 1 })
-local masteryPage = UI.frame(root, 0, 60, ROOT_W, 234, { BackgroundTransparency = 1, Visible = false })
+local masteryPage = UI.frame(root, 0, 60, ROOT_W, LOGIC.MASTERY_DROPDOWN.PageH, { BackgroundTransparency = 1, Visible = false })
 local subtabBtns = {}
 local setPage = nil
 subtabBtns.MAIN = UI.button(root, 10, 34, 99, 22, { Text = "MAIN", BackgroundColor3 = WHITE, TextColor3 = DARK })
@@ -1462,7 +1590,16 @@ rangeSlider.track.Visible = false
 rangeRow = { label = rangeLabel, value = rangeValue, slider = rangeSlider }
 refreshSliders()
 refreshSlidersHook = refreshSliders
-UI.frame(masteryPage, 10, 36, 204, 1, { BackgroundColor3 = LINE })
+State.masteryVisual = UI.toggle(masteryPage, "AUTO MASTERY", 6, configState.AutoMastery,
+	{ onSet = function(v) if State.setMastery then State.setMastery(v, true) end end })
+UI.toggle(masteryPage, "AUTO SERVER HOP", LOGIC.MASTERY_DROPDOWN.HopToggleY, configState.AutoServerHop,
+	{ onSet = function(v)
+		configState.AutoServerHop = v == true
+		if not configState.AutoServerHop then State.mastery.allTakenSince = nil end
+		saveConfig(true)
+		if State.masteryEvaluate then pcall(State.masteryEvaluate, State.mastery.lastPayload) end
+	end })
+UI.frame(masteryPage, 10, 62, 204, 1, { BackgroundColor3 = LINE })
 local masteryRows = {}
 local function masteryRow(name, y)
 	UI.label(masteryPage, name, 10, y, 70, 18, {
@@ -1470,22 +1607,44 @@ local function masteryRow(name, y)
 	masteryRows[name] = UI.label(masteryPage, "-", 80, y, 134, 18, {
 		TextXAlignment = Enum.TextXAlignment.Right, TextColor3 = WHITE })
 end
-masteryRow("TARGET", 42)
-masteryRow("STARS", 60)
-masteryRow("NEXT", 78)
-masteryRow("SEAT", 96)
-masteryRow("TOTAL", 114)
-local masteryBarBg = UI.frame(masteryPage, 10, 134, 204, 4, { BackgroundColor3 = ROWHL })
+local masterySelectBtn = UI.button(masteryPage,
+	LOGIC.MASTERY_DROPDOWN.X, LOGIC.MASTERY_DROPDOWN.Y,
+	LOGIC.MASTERY_DROPDOWN.W, LOGIC.MASTERY_DROPDOWN.H, {
+	BackgroundColor3 = HEAD, BorderSizePixel = 0, Active = true, ZIndex = 15 })
+UI.new("UIStroke", masterySelectBtn, { Color = LINE, Thickness = 1 })
+UI.label(masterySelectBtn, "TARGET",
+	LOGIC.MASTERY_DROPDOWN.LabelX, 0, LOGIC.MASTERY_DROPDOWN.LabelW, 24, {
+	TextXAlignment = Enum.TextXAlignment.Left, TextColor3 = GREY, ZIndex = 16 })
+local masterySelectLabel = UI.label(masterySelectBtn, "AUTO",
+	LOGIC.MASTERY_DROPDOWN.ValueX, 0, LOGIC.MASTERY_DROPDOWN.ValueW, 24, {
+	TextXAlignment = Enum.TextXAlignment.Right, TextColor3 = WHITE, ZIndex = 16 })
+local masterySelectArrow = UI.label(masterySelectBtn, "v",
+	LOGIC.MASTERY_DROPDOWN.ArrowX, 0, LOGIC.MASTERY_DROPDOWN.ArrowW, 24, {
+	TextXAlignment = Enum.TextXAlignment.Center, TextColor3 = GREY, ZIndex = 16 })
+masterySelectBtn.MouseEnter:Connect(function()
+	masterySelectBtn.BackgroundColor3 = ROWHL
+	masterySelectArrow.TextColor3 = WHITE
+end)
+masterySelectBtn.MouseLeave:Connect(function()
+	masterySelectBtn.BackgroundColor3 = HEAD
+	masterySelectArrow.TextColor3 = GREY
+end)
+masteryRow("LEVEL", 94)
+masteryRow("STARS", 112)
+masteryRow("NEXT", 130)
+masteryRow("SEAT", 148)
+masteryRow("TOTAL", 166)
+local masteryBarBg = UI.frame(masteryPage, 10, 186, 204, 4, { BackgroundColor3 = ROWHL })
 local masteryBarFill = UI.frame(masteryBarBg, 0, 0, 0, 4, { BackgroundColor3 = WHITE })
-UI.label(masteryPage, "SONG", 10, 142, 70, 18, {
+UI.label(masteryPage, "SONG", 10, 194, 70, 18, {
 	TextXAlignment = Enum.TextXAlignment.Left, TextColor3 = GREY })
-local songClip = UI.frame(masteryPage, 80, 142, 134, 18, {
+local songClip = UI.frame(masteryPage, 80, 194, 134, 18, {
 	BackgroundTransparency = 1, ClipsDescendants = true })
 local songTitleLabel = UI.label(songClip, "-", 0, 0, 134, 18, {
 	TextXAlignment = Enum.TextXAlignment.Left, TextColor3 = WHITE })
 local songTitleLabel2 = UI.label(songClip, "", 0, 0, 134, 18, {
 	TextXAlignment = Enum.TextXAlignment.Left, TextColor3 = WHITE, Visible = false })
-local songDurLabel = UI.label(masteryPage, "", 80, 142, 134, 18, {
+local songDurLabel = UI.label(masteryPage, "", 80, 194, 134, 18, {
 	TextXAlignment = Enum.TextXAlignment.Right, TextColor3 = WHITE })
 local songRow = { title = "-", dur = "", titleW = 0, clipW = 134, startClock = os.clock(), lastOffset = nil }
 local function measureSongText(text)
@@ -1548,36 +1707,139 @@ table.insert(State.connections, RunService.RenderStepped:Connect(function(dt)
 	songTitleLabel2.Visible = true
 	songTitleLabel2.Position = UDim2.fromOffset(-offset + songRow.titleW + LOGIC.MARQUEE_GAP, 0)
 end))
-masteryRow("STATUS", 160)
-local masteryDetail = UI.label(masteryPage, "", 10, 178, 204, 14, {
+masteryRow("STATUS", 212)
+local masteryDetail = UI.label(masteryPage, "", 10, 230, 204, 14, {
 	TextXAlignment = Enum.TextXAlignment.Right, TextColor3 = GREY, TextSize = 10 })
-local hopBtn = UI.button(masteryPage, 10, 198, 204, 28, {
+local hopBtn = UI.button(masteryPage, 10, LOGIC.MASTERY_DROPDOWN.HopY, 204, 28, {
 	Size = UDim2.new(1, -20, 0, 28), Text = "NO SEAT? HOP NOW!", BackgroundColor3 = HEAD, BorderSizePixel = 0 })
 UI.new("UIStroke", hopBtn, { Color = LINE, Thickness = 1 })
+State.setHopButtonText = function(text) hopBtn.Text = text end
 hopBtn.Activated:Connect(function()
 	if State.masteryHopNow then State.masteryHopNow() end
 end)
+local function fitLabelText(text, maxW, textSize)
+	text = tostring(text or "")
+	local function width(t)
+		local ok, size = pcall(function()
+			return TextService:GetTextSize(t, textSize or 12, PX, Vector2.new(10000, 18))
+		end)
+		if ok and size then return size.X end
+		return #t * 7
+	end
+	if width(text) <= maxW then return text end
+	local lo, hi = 0, #text
+	while lo < hi do
+		local mid = math.floor((lo + hi + 1) / 2)
+		if width(string.sub(text, 1, mid)) <= maxW then lo = mid else hi = mid - 1 end
+	end
+	return string.sub(text, 1, math.max(1, lo))
+end
 function State.setMasteryInfo(fields)
 	for k, v in pairs(fields) do
 		if k == "DETAIL" then
-			local detailText = tostring(v or "")
-			if #detailText > 28 then detailText = string.sub(detailText, 1, 28) end
-			masteryDetail.Text = detailText
+			masteryDetail.Text = fitLabelText(v, 204, 10)
 		elseif k == "BAR" then
 			masteryBarFill.Size = UDim2.fromOffset(math.floor(204 * math.clamp(tonumber(v) or 0, 0, 1) + 0.5), 4)
+		elseif k == "TARGET" then
+			if State.refreshMasterySelect then State.refreshMasterySelect() end
 		elseif k == "SONG" then
 			State.resetSongMarquee()
 			State.setSongRow(v, "")
 		elseif masteryRows[k] then
-			masteryRows[k].Text = tostring(v)
+			masteryRows[k].Text = fitLabelText(v, 134, 12)
 		end
 	end
 end
 function State.setMasteryStatus(status, detail)
 	State.setMasteryInfo({ STATUS = status, DETAIL = detail })
 end
-State.masteryVisual = UI.toggle(masteryPage, "AUTO MASTERY", 6, configState.AutoMastery,
-	{ onSet = function(v) if State.setMastery then State.setMastery(v, true) end end })
+local masteryDropdownOpen = false
+local masterySelectOptions = {}
+local masterySelectLefts = {}
+local masterySelectRights = {}
+local masterySelectList = UI.new("ScrollingFrame", masteryPage, {
+	Position = UDim2.fromOffset(LOGIC.MASTERY_DROPDOWN.X, LOGIC.MASTERY_DROPDOWN.ListY),
+	Size = UDim2.fromOffset(LOGIC.MASTERY_DROPDOWN.W, LOGIC.MASTERY_DROPDOWN.ListH),
+	CanvasSize = UDim2.fromOffset(0, 672), ScrollBarThickness = 4,
+	BackgroundColor3 = HEAD, BorderColor3 = LINE, BorderSizePixel = 1,
+	Active = true, Visible = false, ZIndex = 30 })
+local function masteryPages()
+	local pages = State.modulesRef and State.modulesRef.InstrumentMastery
+		and State.modulesRef.InstrumentMastery.Pages
+	return type(pages) == "table" and pages or {}
+end
+local function refreshMasterySelect()
+	local pages = masteryPages()
+	masterySelectLabel.Text = fitLabelText(
+		LOGIC.masterySelectLabel(configState.MasterySelect, State.mastery.target, pages), 118, 12)
+	for j, option in ipairs(masterySelectOptions) do
+		local name = j == 1 and "AUTO" or pages[j - 1]
+		option.Visible = name ~= nil
+		if name then
+			local left, right, selected = LOGIC.masteryOptionRow(name,
+				configState.MasterySelect, State.mastery.target, State.mastery.pageStars, pages)
+			option.BackgroundColor3 = selected and WHITE or HEAD
+			masterySelectLefts[j].Text = fitLabelText(left, 130, 12)
+			masterySelectLefts[j].TextColor3 = selected and DARK or WHITE
+			masterySelectRights[j].Text = right
+			masterySelectRights[j].TextColor3 = selected and DARK or GREY
+		end
+	end
+	masterySelectList.CanvasSize = UDim2.fromOffset(0, (#pages + 1) * LOGIC.MASTERY_DROPDOWN.OptionH)
+end
+State.refreshMasterySelect = refreshMasterySelect
+local function setMasteryDropdown(open)
+	masteryDropdownOpen = open == true
+	masterySelectList.Visible = masteryDropdownOpen
+	masterySelectArrow.Text = masteryDropdownOpen and "^" or "v"
+	if masteryDropdownOpen then refreshMasterySelect() end
+end
+State.setMasteryDropdown = setMasteryDropdown
+for i = 1, 28 do
+	local option = UI.button(masterySelectList, 0, (i - 1) * LOGIC.MASTERY_DROPDOWN.OptionH,
+		LOGIC.MASTERY_DROPDOWN.OptionW, LOGIC.MASTERY_DROPDOWN.OptionH, {
+		BackgroundColor3 = HEAD, BorderSizePixel = 0, ZIndex = 31, Active = true })
+	local leftLabel = UI.label(option, "", 10, 0, 130, 24, {
+		TextXAlignment = Enum.TextXAlignment.Left, TextColor3 = WHITE, ZIndex = 32 })
+	local rightLabel = UI.label(option, "", 140, 0, 48, 24, {
+		TextXAlignment = Enum.TextXAlignment.Right, TextColor3 = GREY, ZIndex = 32 })
+	option.MouseEnter:Connect(function()
+		local pages = masteryPages()
+		local name = i == 1 and "AUTO" or pages[i - 1]
+		if name and configState.MasterySelect ~= name then option.BackgroundColor3 = ROWHL end
+	end)
+	option.MouseLeave:Connect(function()
+		local pages = masteryPages()
+		local name = i == 1 and "AUTO" or pages[i - 1]
+		option.BackgroundColor3 = name and configState.MasterySelect == name and WHITE or HEAD
+	end)
+	option.Activated:Connect(function()
+		local pages = masteryPages()
+		local name = i == 1 and "AUTO" or pages[i - 1]
+		if not name then return end
+		configState.MasterySelect = name
+		saveConfig(true)
+		refreshMasterySelect()
+		setMasteryDropdown(false)
+		if State.setMasterySelect then State.setMasterySelect(name) end
+	end)
+	table.insert(masterySelectOptions, option)
+	table.insert(masterySelectLefts, leftLabel)
+	table.insert(masterySelectRights, rightLabel)
+end
+refreshMasterySelect()
+masterySelectBtn.Activated:Connect(function()
+	setMasteryDropdown(not masteryDropdownOpen)
+end)
+table.insert(State.connections, UserInputService.InputBegan:Connect(function(inp)
+	if not masteryDropdownOpen or not root.Visible then return end
+	if inp.UserInputType ~= Enum.UserInputType.MouseButton1 and inp.UserInputType ~= Enum.UserInputType.Touch then return end
+	local relX = (inp.Position.X - root.AbsolutePosition.X) / rootScale.Scale
+	local relY = (inp.Position.Y - root.AbsolutePosition.Y) / rootScale.Scale
+	local inBtn = relX >= 10 and relX <= 214 and relY >= 128 and relY <= 152
+	local inList = relX >= 10 and relX <= 214 and relY >= 154 and relY <= 282
+	if not inBtn and not inList then setMasteryDropdown(false) end
+end))
 setPage = function(page, userAction)
 	if page ~= "MAIN" and page ~= "MASTERY" then page = "MAIN" end
 	configState.Subtab = page
@@ -1587,6 +1849,7 @@ setPage = function(page, userAction)
 	subtabBtns.MAIN.TextColor3 = page == "MASTERY" and WHITE or DARK
 	subtabBtns.MASTERY.BackgroundColor3 = page == "MASTERY" and WHITE or DARK
 	subtabBtns.MASTERY.TextColor3 = page == "MASTERY" and DARK or WHITE
+	if State.setMasteryDropdown then State.setMasteryDropdown(false) end
 	if page == "MASTERY" then
 		if dropdownOpen then setDropdown(false) end
 		root.Size = UDim2.fromOffset(ROOT_W, MASTERY_H)
@@ -1608,6 +1871,8 @@ function State.cleanup()
 		pcall(function() State.modulesRef.Request:FireServer("WaitInAudience", false) end)
 	end
 	State.alive = false
+	local clearQueue = clear_teleport_queue or clearteleportqueue
+	if clearQueue then pcall(clearQueue) end
 	saveConfig()
 	releaseAll()
 	for _, c in ipairs(State.connections) do pcall(function() c:Disconnect() end) end
@@ -1712,7 +1977,7 @@ table.insert(State.connections, UserInputService.InputBegan:Connect(function(inp
 	if relY >= 134 and relY <= 246 and relX >= 52 and relX <= 168 then
 		return
 	end
-	if configState.Subtab == "MASTERY" and relY >= 256 and relY <= 288 and relX >= 8 and relX <= 216 then
+	if configState.Subtab == "MASTERY" and relY >= 128 and relY <= 336 and relX >= 8 and relX <= 216 then
 		return
 	end
 	if relY < 34 and relX >= 162 then
@@ -2270,7 +2535,8 @@ end
 local function masteryInfoFor(cand, seatText, status, detail)
 	local total, maxTotal = masteryTotalInfo()
 	State.setMasteryInfo({
-		TARGET = cand and string.upper(cand.page) or "-",
+		TARGET = cand and cand.page or nil,
+		LEVEL = cand and (math.clamp(math.floor(tonumber(cand.stars) or 0), 0, 5) .. "/5") or "-",
 		STARS = cand and masteryStarsText(cand.stars) or "-",
 		NEXT = cand and masteryNextText(cand) or "-",
 		SEAT = seatText or "-",
@@ -2375,7 +2641,8 @@ local function masteryCandidates(payload)
 	for _, page in ipairs(Modules.InstrumentMastery.Pages or {}) do
 		local entry = progress[page] or { Stars = 0, Counts = { 0, 0, 0, 0, 0 } }
 		local stars = tonumber(entry.Stars) or 0
-		if stars < 5 then
+		State.mastery.pageStars[page] = math.clamp(math.floor(stars), 0, 5)
+		do
 			local bestSeat, bestKind = nil, nil
 			for _, seat in ipairs(seatsByPage[page] or { page }) do
 				local locked = Modules.Config.LockedFor(seat, LocalPlayer)
@@ -2437,38 +2704,47 @@ local function masteryVote(payload, cand)
 		end
 	end)
 end
-local function masteryHop(reason)
+local function clearQueued()
+	local clearQueue = clear_teleport_queue or clearteleportqueue
+	if clearQueue then pcall(clearQueue) end
+end
+local function masteryHop(reason, manual, force)
 	local m = State.mastery
-	if m.hopBusy or not m.on then return end
-	if os.clock() < m.hopBackoffUntil then
-		return
-	end
+	local guardOk = LOGIC.hopGuard({ on = m.on, pending = m.hopPending ~= nil,
+		busy = m.hopBusy, force = force, manual = manual,
+		autoHop = configState.AutoServerHop, backoff = os.clock() < m.hopBackoffUntil })
+	if not guardOk then return false end
 	m.hopBusy = true
+	m.hopGen += 1
+	local gen = m.hopGen
 	task.spawn(function()
 		local function fail(msg)
+			if gen ~= m.hopGen then return end
 			m.hopFails += 1
 			local backoff = math.min(60, 5 * 2 ^ math.min(m.hopFails - 1, 4))
 			m.hopBackoffUntil = os.clock() + backoff
 			m.hopBusy = false
+			m.hopPending = nil
+			clearQueued()
 			State.setMasteryInfo({ SEAT = "TAKEN", STATUS = "HOP FAILED " .. backoff .. "s", DETAIL = msg })
 		end
 		State.setMasteryInfo({ SEAT = "HOPPING", STATUS = "HOPPING", DETAIL = reason })
-		local url = "https://games.roblox.com/v1/games/" .. game.PlaceId .. "/servers/Public?sortOrder=Asc&limit=100"
+		local url = LOGIC.hopServersUrl(game.PlaceId)
 		local ok, body = pcall(function() return game:HttpGet(url) end)
 		if not ok or type(body) ~= "string" then
-			fail("HttpGet " .. tostring(body))
+			fail("HttpGet failed")
 			return
 		end
 		local okJson, decoded = pcall(function() return HttpService:JSONDecode(body) end)
 		if not okJson or type(decoded) ~= "table" or type(decoded.data) ~= "table" then
-			fail("JSONDecode")
+			fail("Server list unavailable")
 			return
 		end
 		local cands = LOGIC.hopCandidates(decoded.data, game.JobId, configState.TriedJobs)
 		if #cands == 0 then
 			configState.TriedJobs = {}
 			saveConfig(true)
-			fail("no candidates, tried list reset")
+			fail("No quiet server, tried reset")
 			return
 		end
 		local queue = queue_on_teleport or queueonteleport
@@ -2487,12 +2763,17 @@ local function masteryHop(reason)
 			fail("queue_on_teleport failed")
 			return
 		end
-		local function clearQueued()
-			local clearQueue = clear_teleport_queue or clearteleportqueue
-			if clearQueue then pcall(clearQueue) end
-		end
 		for _, srv in ipairs(cands) do
-			if not m.on or not State.alive then
+			if gen ~= m.hopGen or not m.on or not State.alive then
+				clearQueued()
+				m.hopBusy = false
+				m.hopPending = nil
+				return
+			end
+			local freshOk = LOGIC.hopGuard({ on = m.on, pending = false,
+				busy = false, force = force, manual = manual,
+				autoHop = configState.AutoServerHop, backoff = false })
+			if not freshOk then
 				clearQueued()
 				m.hopBusy = false
 				return
@@ -2500,35 +2781,109 @@ local function masteryHop(reason)
 			table.insert(configState.TriedJobs, srv.id)
 			while #configState.TriedJobs > 50 do table.remove(configState.TriedJobs, 1) end
 			saveConfig(true)
-			local okTp = pcall(function()
-				game:GetService("TeleportService"):TeleportToPlaceInstance(game.PlaceId, srv.id, LocalPlayer)
+			local teleportService = game:GetService("TeleportService")
+			local sent = false
+			local okAsync, resAsync = pcall(function()
+				local opts = Instance.new("TeleportOptions")
+				opts.ServerInstanceId = srv.id
+				return teleportService:TeleportAsync(game.PlaceId, { LocalPlayer }, opts)
 			end)
-			if okTp then
-				task.wait(15)
+			if okAsync and not (type(resAsync) == "table" and resAsync.Success == false) then
+				sent = true
 			else
-				task.wait(2)
+				sent = pcall(function()
+					teleportService:TeleportToPlaceInstance(game.PlaceId, srv.id, LocalPlayer)
+				end)
 			end
+			if sent then
+				m.hopPending = { jobId = game.JobId, targetJob = srv.id, at = os.clock() }
+				m.hopBusy = false
+				State.setMasteryInfo({ SEAT = "HOPPING", STATUS = "HOP PENDING", DETAIL = "Teleport sent" })
+				return
+			end
+			task.wait(2)
 		end
-		clearQueued()
-		fail("all candidates exhausted")
+		fail("All candidates exhausted")
 	end)
+	return true
 end
 function State.masteryHopNow()
-	if not State.mastery.on then
+	local m = State.mastery
+	if not m.on then
 		State.setMasteryStatus("OFF", "Turn AUTO MASTERY on first")
 		return
 	end
-	local payload = State.mastery.lastPayload
-	if payload and payload.Phase == "Playing" and State.chart and State.instrument
-		and Modules.InstrumentMastery and Modules.InstrumentMastery.PageOf(State.instrument) then
-		local progress = masteryProgress()
-		local page = Modules.InstrumentMastery.PageOf(State.instrument)
-		if progress and progress[page] and (tonumber(progress[page].Stars) or 0) < 5 then
-			State.setMasteryStatus("PLAYING", "Hop after this song")
-			return
+	if m.hopPending then
+		State.setMasteryStatus("HOP PENDING", "Teleport already sent")
+		return
+	end
+	if m.hopBusy then
+		State.setMasteryStatus("HOPPING", "Hop already running")
+		return
+	end
+	local payload = m.lastPayload
+	local seatedProgress = false
+	local freeSeat = false
+	if payload then
+		local cands = masteryCandidates(payload)
+		local seatedPage = nil
+		for part, userId in pairs(payload.Seats or {}) do
+			if userId == LocalPlayer.UserId and Modules.InstrumentMastery then
+				seatedPage = Modules.InstrumentMastery.PageOf(part)
+			end
+		end
+		if cands then
+			for _, c in ipairs(cands) do
+				if seatedPage and c.page == seatedPage and c.stars < 5 and not c.locked then
+					seatedProgress = true
+				end
+				if m.target and c.page == m.target and (c.mine or c.free) then
+					freeSeat = true
+				end
+			end
 		end
 	end
-	masteryHop("manual HOP NOW")
+	local bypassable = seatedProgress or freeSeat or os.clock() < m.hopBackoffUntil
+	if bypassable and os.clock() >= m.hopArmUntil then
+		m.hopArmUntil = os.clock() + 3
+		if State.setHopButtonText then State.setHopButtonText("CLICK AGAIN TO HOP") end
+		State.setMasteryStatus("CLICK AGAIN TO HOP", seatedProgress and "Progress seat" or freeSeat and "Seat is free" or "Hop backoff")
+		task.delay(3, function()
+			if State.alive and os.clock() >= m.hopArmUntil and State.setHopButtonText then
+				State.setHopButtonText("NO SEAT? HOP NOW!")
+			end
+		end)
+		return
+	end
+	local force = bypassable and os.clock() < m.hopArmUntil
+	m.hopArmUntil = 0
+	if State.setHopButtonText then State.setHopButtonText("NO SEAT? HOP NOW!") end
+	masteryHop("manual HOP NOW", true, force)
+end
+function State.setMasterySelect(name)
+	local m = State.mastery
+	m.allTakenSince = nil
+	m.hopArmUntil = 0
+	if m.hopPending then
+		m.hopPending = nil
+		clearQueued()
+	end
+	local payload = m.lastPayload
+	local playingProgress = false
+	if m.on and payload and payload.Phase == "Playing" and State.instrument
+		and Modules.InstrumentMastery then
+		local page = Modules.InstrumentMastery.PageOf(State.instrument)
+		if page and (m.pageStars[page] or 0) < 5 then playingProgress = true end
+	end
+	if not playingProgress then
+		m.activeSelect = name
+		if name ~= "AUTO" then
+			configState.MasteryLock = name
+			saveConfig(true)
+		end
+	end
+	if State.refreshMasterySelect then State.refreshMasterySelect() end
+	if m.on and State.masteryEvaluate then State.masteryEvaluate(m.lastPayload) end
 end
 function State.masteryEvaluate(payload)
 	local m = State.mastery
@@ -2537,9 +2892,25 @@ function State.masteryEvaluate(payload)
 	payload = payload or m.lastPayload
 	forceFlawless()
 	ensureUltraDifficulty()
+	if m.hopPending then
+		if game.JobId ~= m.hopPending.jobId then
+			m.hopPending = nil
+		elseif os.clock() - m.hopPending.at >= 20 then
+			m.hopPending = nil
+			clearQueued()
+			m.hopFails += 1
+			local backoff = math.min(60, 5 * 2 ^ math.min(m.hopFails - 1, 4))
+			m.hopBackoffUntil = os.clock() + backoff
+			State.setMasteryInfo({ STATUS = "HOP FAILED " .. backoff .. "s", DETAIL = "Teleport timed out" })
+		else
+			local left = math.ceil(20 - (os.clock() - m.hopPending.at))
+			State.setMasteryInfo({ SEAT = "HOPPING", STATUS = "HOP PENDING", DETAIL = "Teleport sent " .. left .. "s" })
+			return
+		end
+	end
 	if not payload then
 		State.resetSongMarquee()
-		State.setMasteryInfo({ TARGET = "-", STARS = "-", NEXT = "-", SEAT = "-", SONG = "-", STATUS = "WAITING", DETAIL = "State sync..." })
+		State.setMasteryInfo({ LEVEL = "-", STARS = "-", NEXT = "-", SEAT = "-", SONG = "-", STATUS = "WAITING", DETAIL = "State sync..." })
 		requestSync()
 		return
 	end
@@ -2547,17 +2918,14 @@ function State.masteryEvaluate(payload)
 	local cands = masteryCandidates(payload)
 	if not cands then
 		State.resetSongMarquee()
-		State.setMasteryInfo({ TARGET = "-", STARS = "-", NEXT = "-", SEAT = "-", SONG = "-", STATUS = "WAITING", DETAIL = "Modules..." })
+		State.setMasteryInfo({ LEVEL = "-", STARS = "-", NEXT = "-", SEAT = "-", SONG = "-", STATUS = "WAITING", DETAIL = "Modules..." })
 		return
 	end
-	if #cands == 0 then
-		if configState.MasteryLock then
-			configState.MasteryLock = nil
-			saveConfig(true)
-		end
-		setWaitAudience(false)
-		masteryInfoFor({ page = "ALL", stars = 5, counts = { 1, 3, 5, 5, 3 } }, "-", "COMPLETE", "Maestro grind complete")
-		return
+	local pages = Modules.InstrumentMastery.Pages or {}
+	local select = LOGIC.validMasterySelect(configState.MasterySelect, pages)
+	if select ~= configState.MasterySelect then
+		configState.MasterySelect = select
+		saveConfig(true)
 	end
 	local seatedPage = nil
 	for part, userId in pairs(payload.Seats or {}) do
@@ -2565,29 +2933,66 @@ function State.masteryEvaluate(payload)
 			seatedPage = Modules.InstrumentMastery.PageOf(part)
 		end
 	end
-	local best, newLock = LOGIC.masteryPickLocked(cands, configState.MasteryLock, seatedPage)
-	if newLock ~= configState.MasteryLock then
-		configState.MasteryLock = newLock
-		saveConfig(true)
-	end
-	if best.score == nil then
-		setWaitAudience(false)
-		masteryInfoFor(best, "LOCKED", "LOCKED", "Pass/level locked, not hopping")
-		return
-	end
 	local seatedProgress = false
 	if seatedPage then
 		for _, c in ipairs(cands) do
-			if c.page == seatedPage then seatedProgress = true end
+			if c.page == seatedPage and c.stars < 5 and not c.locked then seatedProgress = true end
 		end
+	end
+	if not m.activeSelect then m.activeSelect = select end
+	if payload.Phase ~= "Playing" or not seatedProgress then
+		if m.activeSelect ~= select then
+			m.activeSelect = select
+			m.allTakenSince = nil
+		end
+	end
+	local activeSelect = LOGIC.validMasterySelect(m.activeSelect, pages)
+	local best, newLock = LOGIC.masteryPickSelect(cands, activeSelect, configState.MasteryLock, seatedPage, pages)
+	if not best then
+		State.setMasteryInfo({ STATUS = "WAITING", DETAIL = "Target unavailable" })
+		return
+	end
+	m.target = best.page
+	if State.refreshMasterySelect then State.refreshMasterySelect() end
+	if activeSelect == "AUTO" and newLock ~= configState.MasteryLock then
+		configState.MasteryLock = newLock
+		saveConfig(true)
+	end
+	local allMax = true
+	for _, c in ipairs(cands) do
+		if c.stars < 5 and not c.locked then allMax = false end
+	end
+	if best.stars >= 5 then
+		setWaitAudience(false)
+		m.allTakenSince = nil
+		local status = activeSelect == "AUTO" and "COMPLETE" or "MAXED"
+		masteryInfoFor(best, "-", status, activeSelect == "AUTO" and "Maestro grind complete" or "Target already maxed")
+		if State.setMastery then
+			State.setMastery(false, false)
+			masteryInfoFor(best, "-", status, activeSelect == "AUTO" and "Maestro grind complete" or "Target already maxed")
+		end
+		return
+	end
+	if allMax or best.score == nil then
+		setWaitAudience(false)
+		m.allTakenSince = nil
+		masteryInfoFor(best, "LOCKED", "LOCKED", "Pass/level locked, not hopping")
+		return
 	end
 	if payload.Phase == "Playing" and seatedProgress then
 		setWaitAudience(false)
-		masteryInfoFor(best, string.upper(seatedPage) .. " MINE", "PLAYING", "Need " .. best.need .. " more")
+		m.allTakenSince = nil
+		local playing = best
+		for _, c in ipairs(cands) do
+			if c.page == seatedPage then playing = c end
+		end
+		masteryInfoFor(playing, string.upper(seatedPage) .. " MINE", "PLAYING",
+			activeSelect ~= select and "Target next window" or "Need " .. playing.need .. " more")
 		return
 	end
 	if best.mine or best.free then
 		setWaitAudience(false)
+		m.allTakenSince = nil
 		masteryInfoFor(best, string.upper(tostring(best.seat)) .. (best.mine and " MINE" or " FREE"), best.mine and "SEATED" or "TAKING SEAT", "Need " .. best.need .. " more")
 		if not best.mine and best.seat then
 			local last = m.lastSeatFire[best.seat] or 0
@@ -2604,10 +3009,30 @@ function State.masteryEvaluate(payload)
 		return
 	end
 	setWaitAudience(true)
-	masteryInfoFor(best, "TAKEN", "NO SEAT", "Hopping to quiet server")
 	masteryVote(payload, best)
-	if payload.Phase == "Lobby" or payload.Phase == "Results" then
-		masteryHop("no free seat for locked=" .. best.page)
+	if seatedProgress then
+		m.allTakenSince = nil
+		masteryInfoFor(best, "TAKEN", "SEAT TAKEN", "Progress seat, not hopping")
+		return
+	end
+	if not configState.AutoServerHop then
+		m.allTakenSince = nil
+		masteryInfoFor(best, "TAKEN", "SEAT TAKEN", "Waiting, AUTO SERVER HOP off")
+		return
+	end
+	if not m.allTakenSince then m.allTakenSince = os.clock() end
+	local waited = os.clock() - m.allTakenSince
+	if waited < 3 then
+		masteryInfoFor(best, "TAKEN", "NO SEAT", "Hopping in " .. math.ceil(3 - waited) .. "s")
+		return
+	end
+	masteryInfoFor(best, "TAKEN", "NO SEAT", "Hopping to quiet server")
+	local guardOk = LOGIC.hopGuard({ on = m.on, pending = m.hopPending ~= nil,
+		busy = m.hopBusy, manual = false, autoHop = configState.AutoServerHop,
+		seatedProgress = seatedProgress, freeSeat = false,
+		backoff = os.clock() < m.hopBackoffUntil })
+	if guardOk then
+		masteryHop("no free seat for " .. best.page, false, false)
 	end
 end
 function State.setMastery(on, userAction)
@@ -2623,6 +3048,8 @@ function State.setMastery(on, userAction)
 		if not configState.MasterySaved then
 			configState.MasterySaved = { Preset = configState.Preset, AutoPlay = configState.AutoPlay, Difficulty = LocalPlayer:GetAttribute("OrchestraDifficulty") }
 		end
+		m.activeSelect = configState.MasterySelect
+		m.allTakenSince = nil
 		m.votedKey = nil
 		m.votedRound = nil
 		m.lastSongId, m.lastSongLen = nil, nil
@@ -2636,6 +3063,13 @@ function State.setMastery(on, userAction)
 		requestSync()
 		State.masteryEvaluate(m.lastPayload)
 	else
+		m.allTakenSince = nil
+		m.hopArmUntil = 0
+		m.hopGen += 1
+		m.hopBusy = false
+		m.hopPending = nil
+		clearQueued()
+		if State.setHopButtonText then State.setHopButtonText("NO SEAT? HOP NOW!") end
 		setWaitAudience(false)
 		local saved = configState.MasterySaved
 		configState.MasterySaved = nil
@@ -2657,11 +3091,19 @@ function State.setMastery(on, userAction)
 		State.resetSongMarquee()
 		m.songFetchingId, m.songFailedId = nil, nil
 		m.songFetchSeq += 1
-		State.setMasteryInfo({ TARGET = "-", STARS = "-", NEXT = "-", SEAT = "-", SONG = "-", STATUS = "OFF", DETAIL = "" })
+		State.setMasteryInfo({ LEVEL = "-", STARS = "-", NEXT = "-", SEAT = "-", SONG = "-", STATUS = "OFF", DETAIL = "" })
 	end
 	if State.masteryVisual then State.masteryVisual(on, false) end
 end
 
+task.spawn(function()
+	while State.alive do
+		task.wait(0.5)
+		if State.alive and State.mastery.on and State.masteryEvaluate then
+			pcall(State.masteryEvaluate, State.mastery.lastPayload)
+		end
+	end
+end)
 local stateSeq = 0
 local function onState(payload)
 	if type(payload) ~= "table" then return end
@@ -3098,8 +3540,8 @@ local State = {
 	submittedRound = nil,
 	gameThreshold = nil,
 	buildSeq = 0,
-	autoPlayVisual = nil, masteryVisual = nil, setMastery = nil, masteryHopNow = nil, masteryEvaluate = nil, modulesRef = nil,
-	mastery = { on = false, votedKey = nil, hopBusy = false, hopBackoffUntil = 0, hopFails = 0, waitAudienceSet = false, lastSeatFire = {}, lastPayload = nil, lastSongId = nil, lastSongLen = nil, songFetchSeq = 0, songFetchingId = nil, songFailedId = nil, votedRound = nil, diffLastFire = 0, songDurText = nil, songTitleCache = {} },
+	autoPlayVisual = nil, masteryVisual = nil, setMastery = nil, masteryHopNow = nil, masteryEvaluate = nil, refreshMasterySelect = nil, setMasterySelect = nil, setHopButtonText = nil, modulesRef = nil,
+	mastery = { on = false, target = nil, activeSelect = nil, pageStars = {}, allTakenSince = nil, hopArmUntil = 0, hopPending = nil, hopGen = 0, votedKey = nil, hopBusy = false, hopBackoffUntil = 0, hopFails = 0, waitAudienceSet = false, lastSeatFire = {}, lastPayload = nil, lastSongId = nil, lastSongLen = nil, songFetchSeq = 0, songFetchingId = nil, songFailedId = nil, votedRound = nil, diffLastFire = 0, songDurText = nil, songTitleCache = {} },
 }
 genv.SAKIZU_SYMPHONY_V1 = State
 local TweenService = game:GetService("TweenService")
@@ -3112,7 +3554,7 @@ local HEAD = Color3.fromRGB(22, 22, 22)
 local ROWHL = Color3.fromRGB(30, 30, 30)
 local LINE = Color3.fromRGB(58, 58, 58)
 local PX = Enum.Font.Arcade
-local configState = { AutoPlay = false, Preset = "FLAWLESS", Custom = { Good = 8, Miss = 0, Jitter = 14, Offset = 0 }, Target = { Min = 88, Max = 92 }, AutoMastery = false, Subtab = "MAIN", MasteryDone = {}, TriedJobs = {}, MasterySaved = nil, MasteryLock = nil }
+local configState = { AutoPlay = false, Preset = "FLAWLESS", Custom = { Good = 8, Miss = 0, Jitter = 14, Offset = 0 }, Target = { Min = 88, Max = 92 }, AutoMastery = false, AutoServerHop = false, MasterySelect = "AUTO", Subtab = "MAIN", MasteryDone = {}, TriedJobs = {}, MasterySaved = nil, MasteryLock = nil }
 local configPath = "SAKIZU/Config/" .. tostring(game.PlaceId) .. "/configs.json"
 local lastSavedConfig = nil
 local configLoadFailed = false
@@ -3185,6 +3627,8 @@ if configExists and readfile then
 			end
 		end
 		if type(decoded.AutoMastery) == "boolean" then configState.AutoMastery = decoded.AutoMastery end
+		if type(decoded.AutoServerHop) == "boolean" then configState.AutoServerHop = decoded.AutoServerHop end
+		if type(decoded.MasterySelect) == "string" and decoded.MasterySelect ~= "" then configState.MasterySelect = decoded.MasterySelect end
 		if decoded.Subtab == "MAIN" or decoded.Subtab == "MASTERY" then configState.Subtab = decoded.Subtab end
 		if type(decoded.MasteryDone) == "table" then
 			for page, songs in pairs(decoded.MasteryDone) do
@@ -3547,7 +3991,7 @@ function UI.footer(root)
 end
 local ROOT_W = 224
 local ROOT_H = 280
-local MASTERY_H = 326
+local MASTERY_H = LOGIC.MASTERY_DROPDOWN.RootH
 local SCORE_H = 204
 local root = UI.frame(gui, 20, 90, ROOT_W, ROOT_H,
 	{ BackgroundColor3 = DARK, BorderColor3 = LINE, BorderSizePixel = 2, Active = true, ZIndex = 10 })
@@ -3586,7 +4030,7 @@ iconBtn = UI.button(gui, 20, 90, 44, 44,
 UI.frame(iconBtn, 0, 0, nil, 2, { Size = UDim2.new(1, 0, 0, 2), BackgroundColor3 = WHITE })
 UI.footer(root)
 local mainPage = UI.frame(root, 0, 60, ROOT_W, 184, { BackgroundTransparency = 1 })
-local masteryPage = UI.frame(root, 0, 60, ROOT_W, 234, { BackgroundTransparency = 1, Visible = false })
+local masteryPage = UI.frame(root, 0, 60, ROOT_W, LOGIC.MASTERY_DROPDOWN.PageH, { BackgroundTransparency = 1, Visible = false })
 local subtabBtns = {}
 local setPage = nil
 subtabBtns.MAIN = UI.button(root, 10, 34, 99, 22, { Text = "MAIN", BackgroundColor3 = WHITE, TextColor3 = DARK })
@@ -3879,7 +4323,16 @@ rangeSlider.track.Visible = false
 rangeRow = { label = rangeLabel, value = rangeValue, slider = rangeSlider }
 refreshSliders()
 refreshSlidersHook = refreshSliders
-UI.frame(masteryPage, 10, 36, 204, 1, { BackgroundColor3 = LINE })
+State.masteryVisual = UI.toggle(masteryPage, "AUTO MASTERY", 6, configState.AutoMastery,
+	{ onSet = function(v) if State.setMastery then State.setMastery(v, true) end end })
+UI.toggle(masteryPage, "AUTO SERVER HOP", LOGIC.MASTERY_DROPDOWN.HopToggleY, configState.AutoServerHop,
+	{ onSet = function(v)
+		configState.AutoServerHop = v == true
+		if not configState.AutoServerHop then State.mastery.allTakenSince = nil end
+		saveConfig(true)
+		if State.masteryEvaluate then pcall(State.masteryEvaluate, State.mastery.lastPayload) end
+	end })
+UI.frame(masteryPage, 10, 62, 204, 1, { BackgroundColor3 = LINE })
 local masteryRows = {}
 local function masteryRow(name, y)
 	UI.label(masteryPage, name, 10, y, 70, 18, {
@@ -3887,22 +4340,44 @@ local function masteryRow(name, y)
 	masteryRows[name] = UI.label(masteryPage, "-", 80, y, 134, 18, {
 		TextXAlignment = Enum.TextXAlignment.Right, TextColor3 = WHITE })
 end
-masteryRow("TARGET", 42)
-masteryRow("STARS", 60)
-masteryRow("NEXT", 78)
-masteryRow("SEAT", 96)
-masteryRow("TOTAL", 114)
-local masteryBarBg = UI.frame(masteryPage, 10, 134, 204, 4, { BackgroundColor3 = ROWHL })
+local masterySelectBtn = UI.button(masteryPage,
+	LOGIC.MASTERY_DROPDOWN.X, LOGIC.MASTERY_DROPDOWN.Y,
+	LOGIC.MASTERY_DROPDOWN.W, LOGIC.MASTERY_DROPDOWN.H, {
+	BackgroundColor3 = HEAD, BorderSizePixel = 0, Active = true, ZIndex = 15 })
+UI.new("UIStroke", masterySelectBtn, { Color = LINE, Thickness = 1 })
+UI.label(masterySelectBtn, "TARGET",
+	LOGIC.MASTERY_DROPDOWN.LabelX, 0, LOGIC.MASTERY_DROPDOWN.LabelW, 24, {
+	TextXAlignment = Enum.TextXAlignment.Left, TextColor3 = GREY, ZIndex = 16 })
+local masterySelectLabel = UI.label(masterySelectBtn, "AUTO",
+	LOGIC.MASTERY_DROPDOWN.ValueX, 0, LOGIC.MASTERY_DROPDOWN.ValueW, 24, {
+	TextXAlignment = Enum.TextXAlignment.Right, TextColor3 = WHITE, ZIndex = 16 })
+local masterySelectArrow = UI.label(masterySelectBtn, "v",
+	LOGIC.MASTERY_DROPDOWN.ArrowX, 0, LOGIC.MASTERY_DROPDOWN.ArrowW, 24, {
+	TextXAlignment = Enum.TextXAlignment.Center, TextColor3 = GREY, ZIndex = 16 })
+masterySelectBtn.MouseEnter:Connect(function()
+	masterySelectBtn.BackgroundColor3 = ROWHL
+	masterySelectArrow.TextColor3 = WHITE
+end)
+masterySelectBtn.MouseLeave:Connect(function()
+	masterySelectBtn.BackgroundColor3 = HEAD
+	masterySelectArrow.TextColor3 = GREY
+end)
+masteryRow("LEVEL", 94)
+masteryRow("STARS", 112)
+masteryRow("NEXT", 130)
+masteryRow("SEAT", 148)
+masteryRow("TOTAL", 166)
+local masteryBarBg = UI.frame(masteryPage, 10, 186, 204, 4, { BackgroundColor3 = ROWHL })
 local masteryBarFill = UI.frame(masteryBarBg, 0, 0, 0, 4, { BackgroundColor3 = WHITE })
-UI.label(masteryPage, "SONG", 10, 142, 70, 18, {
+UI.label(masteryPage, "SONG", 10, 194, 70, 18, {
 	TextXAlignment = Enum.TextXAlignment.Left, TextColor3 = GREY })
-local songClip = UI.frame(masteryPage, 80, 142, 134, 18, {
+local songClip = UI.frame(masteryPage, 80, 194, 134, 18, {
 	BackgroundTransparency = 1, ClipsDescendants = true })
 local songTitleLabel = UI.label(songClip, "-", 0, 0, 134, 18, {
 	TextXAlignment = Enum.TextXAlignment.Left, TextColor3 = WHITE })
 local songTitleLabel2 = UI.label(songClip, "", 0, 0, 134, 18, {
 	TextXAlignment = Enum.TextXAlignment.Left, TextColor3 = WHITE, Visible = false })
-local songDurLabel = UI.label(masteryPage, "", 80, 142, 134, 18, {
+local songDurLabel = UI.label(masteryPage, "", 80, 194, 134, 18, {
 	TextXAlignment = Enum.TextXAlignment.Right, TextColor3 = WHITE })
 local songRow = { title = "-", dur = "", titleW = 0, clipW = 134, startClock = os.clock(), lastOffset = nil }
 local function measureSongText(text)
@@ -3965,36 +4440,139 @@ table.insert(State.connections, RunService.RenderStepped:Connect(function(dt)
 	songTitleLabel2.Visible = true
 	songTitleLabel2.Position = UDim2.fromOffset(-offset + songRow.titleW + LOGIC.MARQUEE_GAP, 0)
 end))
-masteryRow("STATUS", 160)
-local masteryDetail = UI.label(masteryPage, "", 10, 178, 204, 14, {
+masteryRow("STATUS", 212)
+local masteryDetail = UI.label(masteryPage, "", 10, 230, 204, 14, {
 	TextXAlignment = Enum.TextXAlignment.Right, TextColor3 = GREY, TextSize = 10 })
-local hopBtn = UI.button(masteryPage, 10, 198, 204, 28, {
+local hopBtn = UI.button(masteryPage, 10, LOGIC.MASTERY_DROPDOWN.HopY, 204, 28, {
 	Size = UDim2.new(1, -20, 0, 28), Text = "NO SEAT? HOP NOW!", BackgroundColor3 = HEAD, BorderSizePixel = 0 })
 UI.new("UIStroke", hopBtn, { Color = LINE, Thickness = 1 })
+State.setHopButtonText = function(text) hopBtn.Text = text end
 hopBtn.Activated:Connect(function()
 	if State.masteryHopNow then State.masteryHopNow() end
 end)
+local function fitLabelText(text, maxW, textSize)
+	text = tostring(text or "")
+	local function width(t)
+		local ok, size = pcall(function()
+			return TextService:GetTextSize(t, textSize or 12, PX, Vector2.new(10000, 18))
+		end)
+		if ok and size then return size.X end
+		return #t * 7
+	end
+	if width(text) <= maxW then return text end
+	local lo, hi = 0, #text
+	while lo < hi do
+		local mid = math.floor((lo + hi + 1) / 2)
+		if width(string.sub(text, 1, mid)) <= maxW then lo = mid else hi = mid - 1 end
+	end
+	return string.sub(text, 1, math.max(1, lo))
+end
 function State.setMasteryInfo(fields)
 	for k, v in pairs(fields) do
 		if k == "DETAIL" then
-			local detailText = tostring(v or "")
-			if #detailText > 28 then detailText = string.sub(detailText, 1, 28) end
-			masteryDetail.Text = detailText
+			masteryDetail.Text = fitLabelText(v, 204, 10)
 		elseif k == "BAR" then
 			masteryBarFill.Size = UDim2.fromOffset(math.floor(204 * math.clamp(tonumber(v) or 0, 0, 1) + 0.5), 4)
+		elseif k == "TARGET" then
+			if State.refreshMasterySelect then State.refreshMasterySelect() end
 		elseif k == "SONG" then
 			State.resetSongMarquee()
 			State.setSongRow(v, "")
 		elseif masteryRows[k] then
-			masteryRows[k].Text = tostring(v)
+			masteryRows[k].Text = fitLabelText(v, 134, 12)
 		end
 	end
 end
 function State.setMasteryStatus(status, detail)
 	State.setMasteryInfo({ STATUS = status, DETAIL = detail })
 end
-State.masteryVisual = UI.toggle(masteryPage, "AUTO MASTERY", 6, configState.AutoMastery,
-	{ onSet = function(v) if State.setMastery then State.setMastery(v, true) end end })
+local masteryDropdownOpen = false
+local masterySelectOptions = {}
+local masterySelectLefts = {}
+local masterySelectRights = {}
+local masterySelectList = UI.new("ScrollingFrame", masteryPage, {
+	Position = UDim2.fromOffset(LOGIC.MASTERY_DROPDOWN.X, LOGIC.MASTERY_DROPDOWN.ListY),
+	Size = UDim2.fromOffset(LOGIC.MASTERY_DROPDOWN.W, LOGIC.MASTERY_DROPDOWN.ListH),
+	CanvasSize = UDim2.fromOffset(0, 672), ScrollBarThickness = 4,
+	BackgroundColor3 = HEAD, BorderColor3 = LINE, BorderSizePixel = 1,
+	Active = true, Visible = false, ZIndex = 30 })
+local function masteryPages()
+	local pages = State.modulesRef and State.modulesRef.InstrumentMastery
+		and State.modulesRef.InstrumentMastery.Pages
+	return type(pages) == "table" and pages or {}
+end
+local function refreshMasterySelect()
+	local pages = masteryPages()
+	masterySelectLabel.Text = fitLabelText(
+		LOGIC.masterySelectLabel(configState.MasterySelect, State.mastery.target, pages), 118, 12)
+	for j, option in ipairs(masterySelectOptions) do
+		local name = j == 1 and "AUTO" or pages[j - 1]
+		option.Visible = name ~= nil
+		if name then
+			local left, right, selected = LOGIC.masteryOptionRow(name,
+				configState.MasterySelect, State.mastery.target, State.mastery.pageStars, pages)
+			option.BackgroundColor3 = selected and WHITE or HEAD
+			masterySelectLefts[j].Text = fitLabelText(left, 130, 12)
+			masterySelectLefts[j].TextColor3 = selected and DARK or WHITE
+			masterySelectRights[j].Text = right
+			masterySelectRights[j].TextColor3 = selected and DARK or GREY
+		end
+	end
+	masterySelectList.CanvasSize = UDim2.fromOffset(0, (#pages + 1) * LOGIC.MASTERY_DROPDOWN.OptionH)
+end
+State.refreshMasterySelect = refreshMasterySelect
+local function setMasteryDropdown(open)
+	masteryDropdownOpen = open == true
+	masterySelectList.Visible = masteryDropdownOpen
+	masterySelectArrow.Text = masteryDropdownOpen and "^" or "v"
+	if masteryDropdownOpen then refreshMasterySelect() end
+end
+State.setMasteryDropdown = setMasteryDropdown
+for i = 1, 28 do
+	local option = UI.button(masterySelectList, 0, (i - 1) * LOGIC.MASTERY_DROPDOWN.OptionH,
+		LOGIC.MASTERY_DROPDOWN.OptionW, LOGIC.MASTERY_DROPDOWN.OptionH, {
+		BackgroundColor3 = HEAD, BorderSizePixel = 0, ZIndex = 31, Active = true })
+	local leftLabel = UI.label(option, "", 10, 0, 130, 24, {
+		TextXAlignment = Enum.TextXAlignment.Left, TextColor3 = WHITE, ZIndex = 32 })
+	local rightLabel = UI.label(option, "", 140, 0, 48, 24, {
+		TextXAlignment = Enum.TextXAlignment.Right, TextColor3 = GREY, ZIndex = 32 })
+	option.MouseEnter:Connect(function()
+		local pages = masteryPages()
+		local name = i == 1 and "AUTO" or pages[i - 1]
+		if name and configState.MasterySelect ~= name then option.BackgroundColor3 = ROWHL end
+	end)
+	option.MouseLeave:Connect(function()
+		local pages = masteryPages()
+		local name = i == 1 and "AUTO" or pages[i - 1]
+		option.BackgroundColor3 = name and configState.MasterySelect == name and WHITE or HEAD
+	end)
+	option.Activated:Connect(function()
+		local pages = masteryPages()
+		local name = i == 1 and "AUTO" or pages[i - 1]
+		if not name then return end
+		configState.MasterySelect = name
+		saveConfig(true)
+		refreshMasterySelect()
+		setMasteryDropdown(false)
+		if State.setMasterySelect then State.setMasterySelect(name) end
+	end)
+	table.insert(masterySelectOptions, option)
+	table.insert(masterySelectLefts, leftLabel)
+	table.insert(masterySelectRights, rightLabel)
+end
+refreshMasterySelect()
+masterySelectBtn.Activated:Connect(function()
+	setMasteryDropdown(not masteryDropdownOpen)
+end)
+table.insert(State.connections, UserInputService.InputBegan:Connect(function(inp)
+	if not masteryDropdownOpen or not root.Visible then return end
+	if inp.UserInputType ~= Enum.UserInputType.MouseButton1 and inp.UserInputType ~= Enum.UserInputType.Touch then return end
+	local relX = (inp.Position.X - root.AbsolutePosition.X) / rootScale.Scale
+	local relY = (inp.Position.Y - root.AbsolutePosition.Y) / rootScale.Scale
+	local inBtn = relX >= 10 and relX <= 214 and relY >= 128 and relY <= 152
+	local inList = relX >= 10 and relX <= 214 and relY >= 154 and relY <= 282
+	if not inBtn and not inList then setMasteryDropdown(false) end
+end))
 setPage = function(page, userAction)
 	if page ~= "MAIN" and page ~= "MASTERY" then page = "MAIN" end
 	configState.Subtab = page
@@ -4004,6 +4582,7 @@ setPage = function(page, userAction)
 	subtabBtns.MAIN.TextColor3 = page == "MASTERY" and WHITE or DARK
 	subtabBtns.MASTERY.BackgroundColor3 = page == "MASTERY" and WHITE or DARK
 	subtabBtns.MASTERY.TextColor3 = page == "MASTERY" and DARK or WHITE
+	if State.setMasteryDropdown then State.setMasteryDropdown(false) end
 	if page == "MASTERY" then
 		if dropdownOpen then setDropdown(false) end
 		root.Size = UDim2.fromOffset(ROOT_W, MASTERY_H)
@@ -4025,6 +4604,8 @@ function State.cleanup()
 		pcall(function() State.modulesRef.Request:FireServer("WaitInAudience", false) end)
 	end
 	State.alive = false
+	local clearQueue = clear_teleport_queue or clearteleportqueue
+	if clearQueue then pcall(clearQueue) end
 	saveConfig()
 	releaseAll()
 	for _, c in ipairs(State.connections) do pcall(function() c:Disconnect() end) end
@@ -4129,7 +4710,7 @@ table.insert(State.connections, UserInputService.InputBegan:Connect(function(inp
 	if relY >= 134 and relY <= 246 and relX >= 52 and relX <= 168 then
 		return
 	end
-	if configState.Subtab == "MASTERY" and relY >= 256 and relY <= 288 and relX >= 8 and relX <= 216 then
+	if configState.Subtab == "MASTERY" and relY >= 128 and relY <= 336 and relX >= 8 and relX <= 216 then
 		return
 	end
 	if relY < 34 and relX >= 162 then
@@ -4687,7 +5268,8 @@ end
 local function masteryInfoFor(cand, seatText, status, detail)
 	local total, maxTotal = masteryTotalInfo()
 	State.setMasteryInfo({
-		TARGET = cand and string.upper(cand.page) or "-",
+		TARGET = cand and cand.page or nil,
+		LEVEL = cand and (math.clamp(math.floor(tonumber(cand.stars) or 0), 0, 5) .. "/5") or "-",
 		STARS = cand and masteryStarsText(cand.stars) or "-",
 		NEXT = cand and masteryNextText(cand) or "-",
 		SEAT = seatText or "-",
@@ -4792,7 +5374,8 @@ local function masteryCandidates(payload)
 	for _, page in ipairs(Modules.InstrumentMastery.Pages or {}) do
 		local entry = progress[page] or { Stars = 0, Counts = { 0, 0, 0, 0, 0 } }
 		local stars = tonumber(entry.Stars) or 0
-		if stars < 5 then
+		State.mastery.pageStars[page] = math.clamp(math.floor(stars), 0, 5)
+		do
 			local bestSeat, bestKind = nil, nil
 			for _, seat in ipairs(seatsByPage[page] or { page }) do
 				local locked = Modules.Config.LockedFor(seat, LocalPlayer)
@@ -4854,38 +5437,47 @@ local function masteryVote(payload, cand)
 		end
 	end)
 end
-local function masteryHop(reason)
+local function clearQueued()
+	local clearQueue = clear_teleport_queue or clearteleportqueue
+	if clearQueue then pcall(clearQueue) end
+end
+local function masteryHop(reason, manual, force)
 	local m = State.mastery
-	if m.hopBusy or not m.on then return end
-	if os.clock() < m.hopBackoffUntil then
-		return
-	end
+	local guardOk = LOGIC.hopGuard({ on = m.on, pending = m.hopPending ~= nil,
+		busy = m.hopBusy, force = force, manual = manual,
+		autoHop = configState.AutoServerHop, backoff = os.clock() < m.hopBackoffUntil })
+	if not guardOk then return false end
 	m.hopBusy = true
+	m.hopGen += 1
+	local gen = m.hopGen
 	task.spawn(function()
 		local function fail(msg)
+			if gen ~= m.hopGen then return end
 			m.hopFails += 1
 			local backoff = math.min(60, 5 * 2 ^ math.min(m.hopFails - 1, 4))
 			m.hopBackoffUntil = os.clock() + backoff
 			m.hopBusy = false
+			m.hopPending = nil
+			clearQueued()
 			State.setMasteryInfo({ SEAT = "TAKEN", STATUS = "HOP FAILED " .. backoff .. "s", DETAIL = msg })
 		end
 		State.setMasteryInfo({ SEAT = "HOPPING", STATUS = "HOPPING", DETAIL = reason })
-		local url = "https://games.roblox.com/v1/games/" .. game.PlaceId .. "/servers/Public?sortOrder=Asc&limit=100"
+		local url = LOGIC.hopServersUrl(game.PlaceId)
 		local ok, body = pcall(function() return game:HttpGet(url) end)
 		if not ok or type(body) ~= "string" then
-			fail("HttpGet " .. tostring(body))
+			fail("HttpGet failed")
 			return
 		end
 		local okJson, decoded = pcall(function() return HttpService:JSONDecode(body) end)
 		if not okJson or type(decoded) ~= "table" or type(decoded.data) ~= "table" then
-			fail("JSONDecode")
+			fail("Server list unavailable")
 			return
 		end
 		local cands = LOGIC.hopCandidates(decoded.data, game.JobId, configState.TriedJobs)
 		if #cands == 0 then
 			configState.TriedJobs = {}
 			saveConfig(true)
-			fail("no candidates, tried list reset")
+			fail("No quiet server, tried reset")
 			return
 		end
 		local queue = queue_on_teleport or queueonteleport
@@ -4904,12 +5496,17 @@ local function masteryHop(reason)
 			fail("queue_on_teleport failed")
 			return
 		end
-		local function clearQueued()
-			local clearQueue = clear_teleport_queue or clearteleportqueue
-			if clearQueue then pcall(clearQueue) end
-		end
 		for _, srv in ipairs(cands) do
-			if not m.on or not State.alive then
+			if gen ~= m.hopGen or not m.on or not State.alive then
+				clearQueued()
+				m.hopBusy = false
+				m.hopPending = nil
+				return
+			end
+			local freshOk = LOGIC.hopGuard({ on = m.on, pending = false,
+				busy = false, force = force, manual = manual,
+				autoHop = configState.AutoServerHop, backoff = false })
+			if not freshOk then
 				clearQueued()
 				m.hopBusy = false
 				return
@@ -4917,35 +5514,109 @@ local function masteryHop(reason)
 			table.insert(configState.TriedJobs, srv.id)
 			while #configState.TriedJobs > 50 do table.remove(configState.TriedJobs, 1) end
 			saveConfig(true)
-			local okTp = pcall(function()
-				game:GetService("TeleportService"):TeleportToPlaceInstance(game.PlaceId, srv.id, LocalPlayer)
+			local teleportService = game:GetService("TeleportService")
+			local sent = false
+			local okAsync, resAsync = pcall(function()
+				local opts = Instance.new("TeleportOptions")
+				opts.ServerInstanceId = srv.id
+				return teleportService:TeleportAsync(game.PlaceId, { LocalPlayer }, opts)
 			end)
-			if okTp then
-				task.wait(15)
+			if okAsync and not (type(resAsync) == "table" and resAsync.Success == false) then
+				sent = true
 			else
-				task.wait(2)
+				sent = pcall(function()
+					teleportService:TeleportToPlaceInstance(game.PlaceId, srv.id, LocalPlayer)
+				end)
 			end
+			if sent then
+				m.hopPending = { jobId = game.JobId, targetJob = srv.id, at = os.clock() }
+				m.hopBusy = false
+				State.setMasteryInfo({ SEAT = "HOPPING", STATUS = "HOP PENDING", DETAIL = "Teleport sent" })
+				return
+			end
+			task.wait(2)
 		end
-		clearQueued()
-		fail("all candidates exhausted")
+		fail("All candidates exhausted")
 	end)
+	return true
 end
 function State.masteryHopNow()
-	if not State.mastery.on then
+	local m = State.mastery
+	if not m.on then
 		State.setMasteryStatus("OFF", "Turn AUTO MASTERY on first")
 		return
 	end
-	local payload = State.mastery.lastPayload
-	if payload and payload.Phase == "Playing" and State.chart and State.instrument
-		and Modules.InstrumentMastery and Modules.InstrumentMastery.PageOf(State.instrument) then
-		local progress = masteryProgress()
-		local page = Modules.InstrumentMastery.PageOf(State.instrument)
-		if progress and progress[page] and (tonumber(progress[page].Stars) or 0) < 5 then
-			State.setMasteryStatus("PLAYING", "Hop after this song")
-			return
+	if m.hopPending then
+		State.setMasteryStatus("HOP PENDING", "Teleport already sent")
+		return
+	end
+	if m.hopBusy then
+		State.setMasteryStatus("HOPPING", "Hop already running")
+		return
+	end
+	local payload = m.lastPayload
+	local seatedProgress = false
+	local freeSeat = false
+	if payload then
+		local cands = masteryCandidates(payload)
+		local seatedPage = nil
+		for part, userId in pairs(payload.Seats or {}) do
+			if userId == LocalPlayer.UserId and Modules.InstrumentMastery then
+				seatedPage = Modules.InstrumentMastery.PageOf(part)
+			end
+		end
+		if cands then
+			for _, c in ipairs(cands) do
+				if seatedPage and c.page == seatedPage and c.stars < 5 and not c.locked then
+					seatedProgress = true
+				end
+				if m.target and c.page == m.target and (c.mine or c.free) then
+					freeSeat = true
+				end
+			end
 		end
 	end
-	masteryHop("manual HOP NOW")
+	local bypassable = seatedProgress or freeSeat or os.clock() < m.hopBackoffUntil
+	if bypassable and os.clock() >= m.hopArmUntil then
+		m.hopArmUntil = os.clock() + 3
+		if State.setHopButtonText then State.setHopButtonText("CLICK AGAIN TO HOP") end
+		State.setMasteryStatus("CLICK AGAIN TO HOP", seatedProgress and "Progress seat" or freeSeat and "Seat is free" or "Hop backoff")
+		task.delay(3, function()
+			if State.alive and os.clock() >= m.hopArmUntil and State.setHopButtonText then
+				State.setHopButtonText("NO SEAT? HOP NOW!")
+			end
+		end)
+		return
+	end
+	local force = bypassable and os.clock() < m.hopArmUntil
+	m.hopArmUntil = 0
+	if State.setHopButtonText then State.setHopButtonText("NO SEAT? HOP NOW!") end
+	masteryHop("manual HOP NOW", true, force)
+end
+function State.setMasterySelect(name)
+	local m = State.mastery
+	m.allTakenSince = nil
+	m.hopArmUntil = 0
+	if m.hopPending then
+		m.hopPending = nil
+		clearQueued()
+	end
+	local payload = m.lastPayload
+	local playingProgress = false
+	if m.on and payload and payload.Phase == "Playing" and State.instrument
+		and Modules.InstrumentMastery then
+		local page = Modules.InstrumentMastery.PageOf(State.instrument)
+		if page and (m.pageStars[page] or 0) < 5 then playingProgress = true end
+	end
+	if not playingProgress then
+		m.activeSelect = name
+		if name ~= "AUTO" then
+			configState.MasteryLock = name
+			saveConfig(true)
+		end
+	end
+	if State.refreshMasterySelect then State.refreshMasterySelect() end
+	if m.on and State.masteryEvaluate then State.masteryEvaluate(m.lastPayload) end
 end
 function State.masteryEvaluate(payload)
 	local m = State.mastery
@@ -4954,9 +5625,25 @@ function State.masteryEvaluate(payload)
 	payload = payload or m.lastPayload
 	forceFlawless()
 	ensureUltraDifficulty()
+	if m.hopPending then
+		if game.JobId ~= m.hopPending.jobId then
+			m.hopPending = nil
+		elseif os.clock() - m.hopPending.at >= 20 then
+			m.hopPending = nil
+			clearQueued()
+			m.hopFails += 1
+			local backoff = math.min(60, 5 * 2 ^ math.min(m.hopFails - 1, 4))
+			m.hopBackoffUntil = os.clock() + backoff
+			State.setMasteryInfo({ STATUS = "HOP FAILED " .. backoff .. "s", DETAIL = "Teleport timed out" })
+		else
+			local left = math.ceil(20 - (os.clock() - m.hopPending.at))
+			State.setMasteryInfo({ SEAT = "HOPPING", STATUS = "HOP PENDING", DETAIL = "Teleport sent " .. left .. "s" })
+			return
+		end
+	end
 	if not payload then
 		State.resetSongMarquee()
-		State.setMasteryInfo({ TARGET = "-", STARS = "-", NEXT = "-", SEAT = "-", SONG = "-", STATUS = "WAITING", DETAIL = "State sync..." })
+		State.setMasteryInfo({ LEVEL = "-", STARS = "-", NEXT = "-", SEAT = "-", SONG = "-", STATUS = "WAITING", DETAIL = "State sync..." })
 		requestSync()
 		return
 	end
@@ -4964,17 +5651,14 @@ function State.masteryEvaluate(payload)
 	local cands = masteryCandidates(payload)
 	if not cands then
 		State.resetSongMarquee()
-		State.setMasteryInfo({ TARGET = "-", STARS = "-", NEXT = "-", SEAT = "-", SONG = "-", STATUS = "WAITING", DETAIL = "Modules..." })
+		State.setMasteryInfo({ LEVEL = "-", STARS = "-", NEXT = "-", SEAT = "-", SONG = "-", STATUS = "WAITING", DETAIL = "Modules..." })
 		return
 	end
-	if #cands == 0 then
-		if configState.MasteryLock then
-			configState.MasteryLock = nil
-			saveConfig(true)
-		end
-		setWaitAudience(false)
-		masteryInfoFor({ page = "ALL", stars = 5, counts = { 1, 3, 5, 5, 3 } }, "-", "COMPLETE", "Maestro grind complete")
-		return
+	local pages = Modules.InstrumentMastery.Pages or {}
+	local select = LOGIC.validMasterySelect(configState.MasterySelect, pages)
+	if select ~= configState.MasterySelect then
+		configState.MasterySelect = select
+		saveConfig(true)
 	end
 	local seatedPage = nil
 	for part, userId in pairs(payload.Seats or {}) do
@@ -4982,29 +5666,66 @@ function State.masteryEvaluate(payload)
 			seatedPage = Modules.InstrumentMastery.PageOf(part)
 		end
 	end
-	local best, newLock = LOGIC.masteryPickLocked(cands, configState.MasteryLock, seatedPage)
-	if newLock ~= configState.MasteryLock then
-		configState.MasteryLock = newLock
-		saveConfig(true)
-	end
-	if best.score == nil then
-		setWaitAudience(false)
-		masteryInfoFor(best, "LOCKED", "LOCKED", "Pass/level locked, not hopping")
-		return
-	end
 	local seatedProgress = false
 	if seatedPage then
 		for _, c in ipairs(cands) do
-			if c.page == seatedPage then seatedProgress = true end
+			if c.page == seatedPage and c.stars < 5 and not c.locked then seatedProgress = true end
 		end
+	end
+	if not m.activeSelect then m.activeSelect = select end
+	if payload.Phase ~= "Playing" or not seatedProgress then
+		if m.activeSelect ~= select then
+			m.activeSelect = select
+			m.allTakenSince = nil
+		end
+	end
+	local activeSelect = LOGIC.validMasterySelect(m.activeSelect, pages)
+	local best, newLock = LOGIC.masteryPickSelect(cands, activeSelect, configState.MasteryLock, seatedPage, pages)
+	if not best then
+		State.setMasteryInfo({ STATUS = "WAITING", DETAIL = "Target unavailable" })
+		return
+	end
+	m.target = best.page
+	if State.refreshMasterySelect then State.refreshMasterySelect() end
+	if activeSelect == "AUTO" and newLock ~= configState.MasteryLock then
+		configState.MasteryLock = newLock
+		saveConfig(true)
+	end
+	local allMax = true
+	for _, c in ipairs(cands) do
+		if c.stars < 5 and not c.locked then allMax = false end
+	end
+	if best.stars >= 5 then
+		setWaitAudience(false)
+		m.allTakenSince = nil
+		local status = activeSelect == "AUTO" and "COMPLETE" or "MAXED"
+		masteryInfoFor(best, "-", status, activeSelect == "AUTO" and "Maestro grind complete" or "Target already maxed")
+		if State.setMastery then
+			State.setMastery(false, false)
+			masteryInfoFor(best, "-", status, activeSelect == "AUTO" and "Maestro grind complete" or "Target already maxed")
+		end
+		return
+	end
+	if allMax or best.score == nil then
+		setWaitAudience(false)
+		m.allTakenSince = nil
+		masteryInfoFor(best, "LOCKED", "LOCKED", "Pass/level locked, not hopping")
+		return
 	end
 	if payload.Phase == "Playing" and seatedProgress then
 		setWaitAudience(false)
-		masteryInfoFor(best, string.upper(seatedPage) .. " MINE", "PLAYING", "Need " .. best.need .. " more")
+		m.allTakenSince = nil
+		local playing = best
+		for _, c in ipairs(cands) do
+			if c.page == seatedPage then playing = c end
+		end
+		masteryInfoFor(playing, string.upper(seatedPage) .. " MINE", "PLAYING",
+			activeSelect ~= select and "Target next window" or "Need " .. playing.need .. " more")
 		return
 	end
 	if best.mine or best.free then
 		setWaitAudience(false)
+		m.allTakenSince = nil
 		masteryInfoFor(best, string.upper(tostring(best.seat)) .. (best.mine and " MINE" or " FREE"), best.mine and "SEATED" or "TAKING SEAT", "Need " .. best.need .. " more")
 		if not best.mine and best.seat then
 			local last = m.lastSeatFire[best.seat] or 0
@@ -5021,10 +5742,30 @@ function State.masteryEvaluate(payload)
 		return
 	end
 	setWaitAudience(true)
-	masteryInfoFor(best, "TAKEN", "NO SEAT", "Hopping to quiet server")
 	masteryVote(payload, best)
-	if payload.Phase == "Lobby" or payload.Phase == "Results" then
-		masteryHop("no free seat for locked=" .. best.page)
+	if seatedProgress then
+		m.allTakenSince = nil
+		masteryInfoFor(best, "TAKEN", "SEAT TAKEN", "Progress seat, not hopping")
+		return
+	end
+	if not configState.AutoServerHop then
+		m.allTakenSince = nil
+		masteryInfoFor(best, "TAKEN", "SEAT TAKEN", "Waiting, AUTO SERVER HOP off")
+		return
+	end
+	if not m.allTakenSince then m.allTakenSince = os.clock() end
+	local waited = os.clock() - m.allTakenSince
+	if waited < 3 then
+		masteryInfoFor(best, "TAKEN", "NO SEAT", "Hopping in " .. math.ceil(3 - waited) .. "s")
+		return
+	end
+	masteryInfoFor(best, "TAKEN", "NO SEAT", "Hopping to quiet server")
+	local guardOk = LOGIC.hopGuard({ on = m.on, pending = m.hopPending ~= nil,
+		busy = m.hopBusy, manual = false, autoHop = configState.AutoServerHop,
+		seatedProgress = seatedProgress, freeSeat = false,
+		backoff = os.clock() < m.hopBackoffUntil })
+	if guardOk then
+		masteryHop("no free seat for " .. best.page, false, false)
 	end
 end
 function State.setMastery(on, userAction)
@@ -5040,6 +5781,8 @@ function State.setMastery(on, userAction)
 		if not configState.MasterySaved then
 			configState.MasterySaved = { Preset = configState.Preset, AutoPlay = configState.AutoPlay, Difficulty = LocalPlayer:GetAttribute("OrchestraDifficulty") }
 		end
+		m.activeSelect = configState.MasterySelect
+		m.allTakenSince = nil
 		m.votedKey = nil
 		m.votedRound = nil
 		m.lastSongId, m.lastSongLen = nil, nil
@@ -5053,6 +5796,13 @@ function State.setMastery(on, userAction)
 		requestSync()
 		State.masteryEvaluate(m.lastPayload)
 	else
+		m.allTakenSince = nil
+		m.hopArmUntil = 0
+		m.hopGen += 1
+		m.hopBusy = false
+		m.hopPending = nil
+		clearQueued()
+		if State.setHopButtonText then State.setHopButtonText("NO SEAT? HOP NOW!") end
 		setWaitAudience(false)
 		local saved = configState.MasterySaved
 		configState.MasterySaved = nil
@@ -5074,11 +5824,19 @@ function State.setMastery(on, userAction)
 		State.resetSongMarquee()
 		m.songFetchingId, m.songFailedId = nil, nil
 		m.songFetchSeq += 1
-		State.setMasteryInfo({ TARGET = "-", STARS = "-", NEXT = "-", SEAT = "-", SONG = "-", STATUS = "OFF", DETAIL = "" })
+		State.setMasteryInfo({ LEVEL = "-", STARS = "-", NEXT = "-", SEAT = "-", SONG = "-", STATUS = "OFF", DETAIL = "" })
 	end
 	if State.masteryVisual then State.masteryVisual(on, false) end
 end
 
+task.spawn(function()
+	while State.alive do
+		task.wait(0.5)
+		if State.alive and State.mastery.on and State.masteryEvaluate then
+			pcall(State.masteryEvaluate, State.mastery.lastPayload)
+		end
+	end
+end)
 local stateSeq = 0
 local function onState(payload)
 	if type(payload) ~= "table" then return end
