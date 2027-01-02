@@ -984,6 +984,11 @@ local function useItem(id, tool)
 			r = charRoot()
 			if r and (center - r.Position).Magnitude > spec.dist - 0.4 then return fail() end
 		end
+		if id == "SeauConfettis" then
+			local tNow = teacher()
+			local hardNow = tNow and (tNow:GetAttribute("Absente") == true or tNow:GetAttribute("TeteBaissee") == true or tNow:GetAttribute("Crise") == true)
+			if not hardNow or LocalPlayer:GetAttribute("Vu") == true then sitOwnSeat() return fail("seau not hardSafe") end
+		end
 		log(("MEUBLE-FIRE id=%s part=%s center=%s"):format(id, part:GetFullName(), serialize(center)))
 		local invBefore = tonumber(LocalPlayer:GetAttribute("Inv_" .. id)) or 0
 		util:FireServer(id, part)
@@ -996,9 +1001,16 @@ local function useItem(id, tool)
 	elseif it.genre == "Sol" then
 		if not tr then return fail() end
 		if darkOnly then return fail() end
-		local ahead = tr.Position + tr.CFrame.LookVector * 6
-		local hit = workspace:Raycast(Vector3.new(ahead.X, ahead.Y + 4, ahead.Z), Vector3.new(0, -12, 0), solParams())
-		if not hit or hit.Normal.Y < 0.7 then return fail() end
+		local hit = nil
+		for _, off in ipairs({ 6, 4, 8, 3, 10 }) do
+			local ahead = tr.Position + tr.CFrame.LookVector * off
+			local h = workspace:Raycast(Vector3.new(ahead.X, ahead.Y + 4, ahead.Z), Vector3.new(0, -12, 0), solParams())
+			if h and h.Normal.Y >= 0.7 and h.Position.Y < tr.Position.Y - 1 then hit = h break end
+		end
+		if not hit then
+			local own = r and workspace:Raycast(Vector3.new(r.Position.X, r.Position.Y + 4, r.Position.Z), Vector3.new(0, -12, 0), solParams())
+			if own and own.Normal.Y >= 0.7 then hit = own else return fail() end
+		end
 		if fromPos and hit.Position.Y > fromPos.Y - 3.4 then
 			return fail()
 		end
@@ -1095,8 +1107,8 @@ local function pickAction(st)
 	local candidates = {}
 	for id, tool in pairs(tools) do
 		local it = ITEMS[id]
-		if it and id ~= "Bonbon" and id ~= "Haricots" and id ~= "BouleNeige" and id ~= "Bonbon" and id ~= "Haricots" and id ~= "Sifflet" and id ~= "Tablette" and os.clock() >= (failUntil[id] or 0) then
-			local ok = tool.Parent ~= nil and not CollectionService:HasTag(tool, "Nourriture")
+		if it and id ~= "BouleNeige" and id ~= "Sifflet" and id ~= "Tablette" and os.clock() >= (failUntil[id] or 0) then
+			local ok = tool.Parent ~= nil
 			local sacCsv = tostring(LocalPlayer:GetAttribute("Sac") or "")
 			local inSac = ("," .. sacCsv .. ","):find("," .. id .. ",", 1, true) ~= nil
 			local stock = tonumber(LocalPlayer:GetAttribute("Inv_" .. id)) or 0
@@ -1114,7 +1126,7 @@ local function pickAction(st)
 			if it.genre == "Lancer" and os.clock() - lastThrowAt < 1.0 then ok = false end
 			if (it.genre == "Siege" or it.genre == "Meuble" or it.genre == "Sol" or it.genre == "Point") and not st.safeWindow then
 				local farSafe = st.teacherDist > 30 and not st.vu and not st.vuCoin and st.soupcon < 20
-					and id ~= "MegaCoussin" and id ~= "Airbag" and id ~= "Araignee" and id ~= "SelCafe"
+					and id ~= "MegaCoussin" and id ~= "Airbag" and id ~= "Araignee" and id ~= "SelCafe" and id ~= "SeauConfettis"
 				if not farSafe and not (it.genre == "Point" and st.teacherDist > 35 and not st.vu and not st.vuCoin) then
 					ok = false
 				end
@@ -1129,6 +1141,7 @@ local function pickAction(st)
 					and type(workspace:GetAttribute("ReveilArmoire")) ~= "number"
 			end
 			if id == "Enceinte" and LocalPlayer:GetAttribute("Enceinte") then ok = false end
+			if id == "SeauConfettis" then ok = ok and st.hardSafe end
 			if ok and (id == "Araignee" or id == "SelCafe") then
 				local trapped, why = deskTrapped()
 				if trapped then ok = false trapLog("pick-desk-" .. id, "TRAP-SKIP pick " .. id .. " desk trapped: " .. tostring(why)) end
@@ -1151,6 +1164,7 @@ local function pickAction(st)
 					s = s + math.min(60, age * 2)
 				end
 				if id == "Micro" then s = s + 40 end
+				if id == "Bonbon" or id == "Haricots" or CollectionService:HasTag(tool, "Nourriture") then s = s + 200 end
 				if id == "Enceinte" then s = s + 30 end
 				if id == lastItemId or id == lastThrowId then s = s * 0.05 end
 				if st.safeWindow and it.grosse then s = s * 2 end
@@ -1357,6 +1371,8 @@ local function tryInteract(st, keyOnly, outsideOnly)
 	if seatDir.Magnitude < 0.1 then seatDir = Vector3.new(0, 0, 3) end
 	if pr.ActionText:lower() == "write or draw on the board" then
 		teleportTo(Vector3.new(best.pos.X, best.pos.Y - 3, best.pos.Z) + seatDir.Unit * 2, best.pos)
+	elseif pr.ObjectText:lower() == "classroom key" then
+		teleportTo(best.pos + Vector3.new(0, 0.5, 0) + seatDir.Unit * 1.5, best.pos)
 	else
 		teleportTo(best.pos + Vector3.new(0, 1.5, 0) + seatDir.Unit * standDist, best.pos)
 	end
@@ -1521,6 +1537,18 @@ local function coursTick()
 	end
 
 	local now = os.clock()
+	if now >= (GEN.SAKIZU_WORST.eatReadyAt or 0) then
+		for _, container in ipairs({ LocalPlayer:FindFirstChildOfClass("Backpack"), character() }) do
+			if container then
+				for _, tool in ipairs(container:GetChildren()) do
+					if tool:IsA("Tool") and CollectionService:HasTag(tool, "Nourriture") then
+						GEN.SAKIZU_WORST.eatReadyAt = now + 3
+						if equipTool(tool) then pcall(function() tool:Activate() end) log("EAT snack " .. tool.Name) return "eat snack" end
+					end
+				end
+			end
+		end
+	end
 	if CFG.interact and (st.safeWindow or (st.teacherDist > 30 and not st.vuCoin and st.soupcon < 20)) and not st.vu and st.soupcon < 35
 		then
 		if os.clock() >= sprayReadyAt and sprayTeacher(st) then return "spray teacher" end
@@ -1576,7 +1604,7 @@ local function coursTick()
 	if now >= (deskSwapReadyAt or 0) then
 		local sacNow = tostring(LocalPlayer:GetAttribute("Sac") or "")
 		local want = nil
-		for _, id in ipairs({ "Sarbacane", "LanceVentouses", "BoulePuante", "Tarte", "Avion", "PeauBanane", "Coussin", "Reveil", "SeauConfettis" }) do
+		for _, id in ipairs({ "Sarbacane", "LanceVentouses", "BoulePuante", "Tarte", "Avion", "PeauBanane", "Coussin", "Reveil", "SeauConfettis", "Briquet", "Fumigene", "Enceinte" }) do
 			if (tonumber(LocalPlayer:GetAttribute("Inv_" .. id)) or 0) > 0
 				and not ("," .. sacNow .. ","):find("," .. id .. ",", 1, true) then want = id break end
 		end
@@ -1586,8 +1614,11 @@ local function coursTick()
 		local hasExhausted = false
 		for id in string.gmatch(sacNow, "[^,]+") do
 			if (tonumber(LocalPlayer:GetAttribute("Inv_" .. id)) or 0) <= 0 and id ~= "Boulette" then hasExhausted = true end
+			if (id == "Araignee" or id == "SelCafe") and deskTrapped() then hasExhausted = true end
+			if id == "SeauConfettis" and not st.hardSafe then hasExhausted = true end
 		end
-		if want and (sacCountNow < capNow or hasExhausted) then
+		local sacPlein = tonumber(LocalPlayer:GetAttribute("SacPlein")) or 0
+		if want and ((sacCountNow < capNow and sacPlein < 85) or hasExhausted) then
 			local hum = humanoid()
 			local seat = seatPartOf(mySeatModel())
 			if hum and seat and hum.SeatPart == seat and not st.vu and st.soupcon < 35 then
@@ -1602,10 +1633,12 @@ local function coursTick()
 						local cap = 3 + (tonumber(LocalPlayer:GetAttribute("BonusSac")) or 0) + (tonumber(LocalPlayer:GetAttribute("Poches")) or 0)
 						local sacListNow = {}
 						for id in string.gmatch(tostring(LocalPlayer:GetAttribute("Sac") or ""), "[^,]+") do table.insert(sacListNow, id) end
-						if #sacListNow >= cap then
+						if #sacListNow >= cap or (tonumber(LocalPlayer:GetAttribute("SacPlein")) or 0) >= 85 then
 							local outId = nil
 							for _, id in ipairs(sacListNow) do
-								if (tonumber(LocalPlayer:GetAttribute("Inv_" .. id)) or 0) <= 0 then outId = id break end
+								if (tonumber(LocalPlayer:GetAttribute("Inv_" .. id)) or 0) <= 0
+									or ((id == "Araignee" or id == "SelCafe") and deskTrapped())
+									or (id == "SeauConfettis" and not st.hardSafe) then outId = id break end
 							end
 							outId = outId or sacListNow[#sacListNow]
 							if outId and outId ~= want then
