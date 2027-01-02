@@ -16,7 +16,7 @@ pcall(function()
 end)
 
 local CFG = {
-	autoPlay = false,
+	autoPlay = true,
 	teleport = true,
 	interact = true,
 	actionGap = 0.25,
