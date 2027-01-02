@@ -2,6 +2,7 @@ local Players = game:GetService("Players")
 local ReplicatedStorage = game:GetService("ReplicatedStorage")
 local TweenService = game:GetService("TweenService")
 local UIS = game:GetService("UserInputService")
+local CollectionService = game:GetService("CollectionService")
 local LocalPlayer = Players.LocalPlayer
 
 local GEN = (getgenv and getgenv()) or _G
@@ -10,9 +11,8 @@ if GEN.SAKIZU_WORST and GEN.SAKIZU_WORST.destroy then
 end
 local destroyed = false
 pcall(function()
-	local host = (gethui and gethui()) or LocalPlayer:WaitForChild("PlayerGui")
-	local old = host:FindFirstChild("SAKIZU_WorstStudent")
-	if old then old:Destroy() end
+	local host = (gethui and gethui()) or LocalPlayer:WaitForChild("PlayerGui", 10)
+	for _, n in ipairs({ "SAKIZU_WorstStudent", "SAKIZU_WorstFullDebug" }) do local old = host:FindFirstChild(n) if old then old:Destroy() end end
 end)
 
 local CFG = {
@@ -24,6 +24,48 @@ local CFG = {
 	soupconResume = 22,
 	seatOrder = { 19, 21, 22, 20, 23, 24 },
 }
+
+local logLines, logBox = {}, nil
+local serverTrap = { desk = false, chair = false, text = nil, at = 0 }
+local function log(msg)
+	local line = os.date("%H:%M:%S") .. " " .. tostring(msg)
+	table.insert(logLines, line)
+	if #logLines > 8000 then table.remove(logLines, 1) end
+	print("[FULLDEBUG] " .. line)
+	if logBox then
+		local start = math.max(1, #logLines - 18)
+		logBox.Text = table.concat(logLines, "\n", start)
+	end
+end
+local function serialize(v, depth)
+	depth = depth or 0
+	if depth > 3 then return "..." end
+	local t = typeof(v)
+	if t == "table" then
+		local parts, keys = {}, {}
+		for k in pairs(v) do table.insert(keys, k) end
+		table.sort(keys, function(a, b) return tostring(a) < tostring(b) end)
+		for _, k in ipairs(keys) do table.insert(parts, tostring(k) .. "=" .. serialize(v[k], depth + 1)) end
+		return "{" .. table.concat(parts, ",") .. "}"
+	elseif t == "Vector3" then
+		return ("(%.1f,%.1f,%.1f)"):format(v.X, v.Y, v.Z)
+	elseif t == "Instance" then
+		return v:GetFullName()
+	else
+		return tostring(v)
+	end
+end
+local function attrsStr(inst)
+	if not inst then return "nil" end
+	local ok, attrs = pcall(function() return inst:GetAttributes() end)
+	if not ok or type(attrs) ~= "table" then return "attrs?" end
+	local keys = {}
+	for k in pairs(attrs) do table.insert(keys, k) end
+	table.sort(keys)
+	local parts = {}
+	for _, k in ipairs(keys) do table.insert(parts, k .. "=" .. serialize(attrs[k])) end
+	return table.concat(parts, " ")
+end
 
 local ITEMS = {
 	Boulette = { prix = 5, rang = 1, genre = "Lancer" },
@@ -62,6 +104,7 @@ local ITEMS = {
 	Micro = { prix = 0, rang = 1, genre = "Simple" },
 	BazookaCadeau = { prix = 0, rang = 1, genre = "Lancer" },
 	Peinture = { prix = 0, rang = 1, genre = "Lancer" },
+	BouleNeige = { prix = 0, rang = 1, genre = "Lancer" },
 	Pigeon = { prix = 0, rang = 1, genre = "Simple", grosse = true },
 	Telecommande = { prix = 0, rang = 1, genre = "Simple" },
 }
@@ -80,6 +123,7 @@ local LANCER = {
 	LanceVentouses = { v = 105, g = 12, monte = 1.5 },
 	BalleGeante = { v = 100, g = 0, monte = 0 },
 	BombeGlue = { v = 54, g = 30, monte = 7 },
+	BouleNeige = { v = 72, g = 26, monte = 6 },
 }
 local MEUBLE = {
 	Araignee = { dist = 14, chemins = { { "Mobilier", "BureauProf" } } },
@@ -116,6 +160,19 @@ local function remote(folder, name)
 	return r
 end
 
+local function invokeTimeout(obj, ...)
+	local args = { ... }
+	local done, ok, res = false, false, nil
+	task.spawn(function()
+		ok, res = pcall(function() return obj:InvokeServer(table.unpack(args)) end)
+		done = true
+	end)
+	local deadline = os.clock() + 3
+	while not done and os.clock() < deadline do task.wait(0.05) end
+	if not done then return false, "timeout" end
+	return ok, res
+end
+
 local WHITE = Color3.fromRGB(237, 237, 237)
 local GREY = Color3.fromRGB(138, 138, 138)
 local DARK = Color3.fromRGB(13, 13, 13)
@@ -125,7 +182,7 @@ local LINE = Color3.fromRGB(58, 58, 58)
 local PX = Enum.Font.Arcade
 
 local gui = Instance.new("ScreenGui")
-gui.Name = "SAKIZU_WorstStudent"
+gui.Name = "SAKIZU_WorstFullDebug"
 gui.ResetOnSpawn = false
 gui.IgnoreGuiInset = true
 gui.ZIndexBehavior = Enum.ZIndexBehavior.Sibling
@@ -143,10 +200,9 @@ pcall(function()
 		table.insert(hosts, playerGui)
 	end
 	for _, host in ipairs(hosts) do
-		local old = host:FindFirstChild("SAKIZU_WorstStudent")
-		while old do
-			old:Destroy()
-			old = host:FindFirstChild("SAKIZU_WorstStudent")
+		for _, n in ipairs({ "SAKIZU_WorstStudent", "SAKIZU_WorstFullDebug" }) do
+			local old = host:FindFirstChild(n)
+			while old do old:Destroy() old = host:FindFirstChild(n) end
 		end
 	end
 	if hosts[1] then
@@ -285,8 +341,8 @@ function UI.footer(root)
 	end)
 end
 
-local ROOT_W = 220
-local ROOT_H = 150
+local ROOT_W = 240
+local ROOT_H = 300
 local root = UI.frame(gui, 20, 90, ROOT_W, ROOT_H,
 	{ BackgroundColor3 = DARK, BorderColor3 = LINE, BorderSizePixel = 2, Active = true, ZIndex = 10 })
 local rootScale = UI.new("UIScale", root)
@@ -311,8 +367,8 @@ UI.frame(root, 0, 0, nil, 2, { Size = UDim2.new(1, 0, 0, 2), BackgroundColor3 = 
 local header = UI.frame(root, 0, 2, nil, 30,
 	{ Size = UDim2.new(1, 0, 0, 30), BackgroundColor3 = HEAD, Active = true })
 UI.frame(header, 10, 11, 8, 8, { BackgroundColor3 = WHITE })
-UI.label(header, "SAKIZU", 24, 0, nil, 30,
-	{ Size = UDim2.new(1, -80, 0, 30), TextXAlignment = Enum.TextXAlignment.Left })
+UI.label(header, "[DEBUG] Sakizu", 24, 0, nil, 30,
+	{ Size = UDim2.new(1, -86, 0, 30), TextColor3 = WHITE, TextXAlignment = Enum.TextXAlignment.Left })
 local function titleBtn(text, x)
 	return UI.button(header, nil, 3, 24, 24,
 		{ Position = UDim2.new(1, x, 0, 3), Text = text, TextSize = 15, TextColor3 = GREY })
@@ -339,11 +395,38 @@ waitLabel.ZIndex = 5
 waitLabel.Parent = gui
 
 UI.toggle(root, "AUTO PRANK", 42, CFG.autoPlay,
-	{ onSet = function(v) CFG.autoPlay = v end })
-UI.label(root, "This script was made in just a few minutes, so logic flaws are to be expected.", 10, 74, 200, 44,
+	{ onSet = function(v) CFG.autoPlay = v log("TOGGLE AUTO PRANK=" .. tostring(v) .. " phase=" .. tostring(workspace:GetAttribute("Phase"))) end })
+UI.label(root, "Debug build. Logic may be unstable", 10, 74, 200, 44,
 	{ Size = UDim2.new(1, -20, 0, 44), Font = Enum.Font.Gotham, TextSize = 11,
 		TextColor3 = Color3.fromRGB(255, 210, 90), TextWrapped = true,
 		TextXAlignment = Enum.TextXAlignment.Left, TextYAlignment = Enum.TextYAlignment.Top })
+logBox = Instance.new("TextBox")
+logBox.Position = UDim2.fromOffset(10, 122)
+logBox.Size = UDim2.new(1, -20, 0, 116)
+logBox.BackgroundColor3 = Color3.fromRGB(8, 8, 8)
+logBox.BorderColor3 = LINE
+logBox.BorderSizePixel = 1
+logBox.Font = Enum.Font.Code
+logBox.TextSize = 11
+logBox.TextColor3 = Color3.fromRGB(0, 255, 140)
+logBox.TextXAlignment = Enum.TextXAlignment.Left
+logBox.TextYAlignment = Enum.TextYAlignment.Top
+logBox.TextWrapped = true
+logBox.ClearTextOnFocus = false
+logBox.TextEditable = false
+logBox.Text = table.concat(logLines, "\n")
+logBox.Parent = root
+local copyBtn = UI.button(root, 10, 242, 220, 24,
+	{ Size = UDim2.new(1, -20, 0, 24), Text = "COPY LOG", BackgroundColor3 = ROWHL })
+copyBtn.Activated:Connect(function()
+	local text = table.concat(logLines, "\n")
+	local ok = false
+	if setclipboard then ok = pcall(setclipboard, text) end
+	if not ok and toclipboard then ok = pcall(toclipboard, text) end
+	copyBtn.Text = ok and "COPIED" or "COPY FAILED"
+	log("COPY LOG ok=" .. tostring(ok) .. " lines=" .. #logLines)
+	task.delay(1.5, function() copyBtn.Text = "COPY LOG" end)
+end)
 UI.footer(root)
 fitScale()
 conn(gui:GetPropertyChangedSignal("AbsoluteSize"):Connect(fitScale))
@@ -448,7 +531,7 @@ conn(UIS.InputBegan:Connect(function(inp)
 	if relX < 0 or relX > ROOT_W or relY < 0 or relY >= 34 then
 		return
 	end
-	if relX >= 158 then
+	if relX >= ROOT_W - 62 then
 		return
 	end
 	panelDrag = inp
@@ -547,6 +630,119 @@ local function seatPartOf(model)
 	if a and a:IsA("Seat") then return a end
 	return model:FindFirstChildWhichIsA("Seat", true)
 end
+local piegeCache, piegeCacheAt = nil, 0
+local function piegeModels(force)
+	if piegeCache and not force and os.clock() - piegeCacheAt < 0.5 then return piegeCache end
+	local out, seen = {}, {}
+	for _, d in ipairs(workspace:GetDescendants()) do
+		if d.Name:sub(1, 5) == "Piege" and (d:IsA("Model") or d:IsA("BasePart")) then
+			local top = d
+			while top.Parent and top.Parent ~= workspace and top.Parent.Name:sub(1, 5) == "Piege" do top = top.Parent end
+			if not seen[top] then seen[top] = true table.insert(out, top) end
+		end
+	end
+	piegeCache, piegeCacheAt = out, os.clock()
+	return out
+end
+local function piegePos(m)
+	if m:IsA("Model") then return m:GetPivot().Position end
+	return m.Position
+end
+local function trapOnSeat(seat)
+	if not seat then return nil, nil end
+	local topPos = seat.Position + seat.CFrame.UpVector * (seat.Size.Y / 2)
+	local best, bestD = nil, math.huge
+	for _, m in ipairs(piegeModels()) do
+		local d = (piegePos(m) - topPos).Magnitude
+		if d < bestD then best, bestD = m, d end
+	end
+	if best and bestD < 1.6 then return best, bestD end
+	return nil, bestD
+end
+local function trapNear(pos, radius)
+	if not pos then return nil, nil end
+	local best, bestD = nil, math.huge
+	for _, m in ipairs(piegeModels()) do
+		local d = (piegePos(m) - pos).Magnitude
+		if d < bestD then best, bestD = m, d end
+	end
+	if best and bestD <= radius then return best, bestD end
+	return nil, bestD
+end
+local function teacherChairSeat()
+	local chair = findPath({ "Mobilier", "ChaiseProf" })
+	return seatPartOf(chair), chair
+end
+local function teacherDesk()
+	return findPath({ "Mobilier", "BureauProf" })
+end
+local function deskCenter()
+	local desk = teacherDesk()
+	if not desk then return nil end
+	if desk:IsA("Model") then return desk:GetBoundingBox().Position end
+	if desk:IsA("BasePart") then return desk.Position end
+	local part = desk:FindFirstChildWhichIsA("BasePart", true)
+	return part and part.Position or nil
+end
+local function deskTrapped()
+	if serverTrap.desk and os.clock() - serverTrap.at < 120 then
+		return true, "server text: " .. tostring(serverTrap.text)
+	end
+	return false, nil
+end
+local trapLogAt = {}
+local function trapLog(key, msg)
+	if os.clock() - (trapLogAt[key] or 0) < 5 then return end
+	trapLogAt[key] = os.clock()
+	log(msg)
+end
+local function logTrapState(reason)
+	local seat, chair = teacherChairSeat()
+	local desk = teacherDesk()
+	piegeModels(true)
+	local seatTrap, seatTrapD = trapOnSeat(seat)
+	local deskPiege, deskPiegeD = trapNear(deskCenter(), 999)
+	local deskTrap, deskWhy = deskTrapped()
+	log(("TRAP[%s] teacherChair=%s occupant=%s trapped=%s nearestPiegeDist=%s serverChair=%s | teacherDesk=%s trapped=%s why=%s serverDesk=%s serverText=%q"):format(
+		tostring(reason), chair and chair:GetFullName() or "nil",
+		seat and seat.Occupant and seat.Occupant.Parent and seat.Occupant.Parent.Name or "none",
+		tostring(seatTrap and seatTrap:GetFullName() or false), seatTrapD and ("%.2f"):format(seatTrapD) or "nil",
+		tostring(serverTrap.chair), desk and desk:GetFullName() or "nil", tostring(deskTrap), tostring(deskWhy),
+		tostring(serverTrap.desk), tostring(serverTrap.text)))
+	log(("TRAP desk nearestPiege=%s dist=%s (log-only, not a gate)"):format(tostring(deskPiege and deskPiege:GetFullName()), deskPiegeD and ("%.2f"):format(deskPiegeD) or "nil"))
+	if desk then log("TRAP desk attrs: " .. attrsStr(desk)) end
+	if chair then log("TRAP chair attrs: " .. attrsStr(chair)) end
+	for _, m in ipairs(piegeModels()) do
+		log(("TRAP Piege %s class=%s pos=%s attrs: %s"):format(m:GetFullName(), m.ClassName, serialize(piegePos(m)), attrsStr(m)))
+	end
+	local mob = classe() and classe():FindFirstChild("Mobilier")
+	if mob then
+		for _, child in ipairs(mob:GetChildren()) do
+			if child.Name == "ChaiseProf" or child.Name:match("^ChaiseEleve") then
+				local s2 = seatPartOf(child)
+				local t2, d2 = trapOnSeat(s2)
+				log(("SEAT %s seat=%s occupant=%s trapped=%s nearestPiegeDist=%s"):format(child.Name,
+					s2 and s2:GetFullName() or "nil",
+					s2 and s2.Occupant and s2.Occupant.Parent and s2.Occupant.Parent.Name or "none",
+					tostring(t2 and t2:GetFullName() or false), d2 and ("%.2f"):format(d2) or "nil"))
+			end
+		end
+	end
+	for _, d in ipairs(workspace:GetDescendants()) do
+		if d:IsA("ProximityPrompt") then
+			local path = d:GetFullName()
+			local lo = (path .. " " .. d.ActionText .. " " .. d.ObjectText):lower()
+			if lo:find("chaiseprof") or lo:find("bureauprof") or lo:find("teacher") or lo:find("farcecle") or lo:find("tasse") then
+				log(("TRAP-PROMPT path=%s action=%q object=%q enabled=%s hold=%s dist=%s"):format(path, d.ActionText, d.ObjectText, tostring(d.Enabled), tostring(d.HoldDuration), tostring(d.MaxActivationDistance)))
+			end
+		end
+	end
+	log(("TRAP other SeauSurLaPorte=%s SourisMecanique=%s ReveilArmoire=%s FeuPoubelle=%s Enceinte=%s"):format(
+		tostring(workspace:FindFirstChild("SeauSurLaPorte") ~= nil), tostring(workspace:FindFirstChild("SourisMecanique") ~= nil),
+		tostring(workspace:GetAttribute("ReveilArmoire")), tostring(workspace:GetAttribute("FeuPoubelle")),
+		tostring(LocalPlayer:GetAttribute("Enceinte"))))
+end
+
 local function teleportTo(pos, lookAt)
 	if not CFG.teleport then return false end
 	local r = charRoot()
@@ -624,30 +820,35 @@ local function throwDirection(id, fromPos, targetPos)
 	return bestDir, bestErr
 end
 
-local lastActionAt, lastItemId, lastThrowId = 0, nil, nil
+local lastActionAt, lastItemId, lastThrowId, lastThrowAt, lastTarget2 = 0, nil, nil, 0, nil
 local lastTeacherPos, lastTeacherAt = nil, 0
 local darkOnly = false
 local failUntil = {}
+local deskSwapReadyAt = 0
+local usedPranks, missPranks = {}, {}
 local shoutReadyAt, feuilleReadyAt, peterReadyAt, secoursReadyAt, sitRetryAt = 0, 0, 0, 0, 0
 local solParams
 local function useItem(id, tool)
 	local it = ITEMS[id]
 	if not it then return false end
-	local function fail()
+	local function fail(reason)
 		failUntil[id] = os.clock() + 5
 		lastActionAt = os.clock()
+		missPranks[id] = tostring(reason or "fail")
+		log(("USE-FAIL id=%s genre=%s reason=%s phase=%s"):format(id, it.genre, tostring(reason or "fail"), tostring(phase())))
 		return false
 	end
-	if not equipTool(tool) then
-		return fail()
-	end
+	usedPranks[id] = (usedPranks[id] or 0) + 1
+	log(("USE id=%s genre=%s grosse=%s phase=%s sac=%s inv=%s"):format(id, it.genre, tostring(it.grosse), tostring(phase()),
+		tostring(LocalPlayer:GetAttribute("Sac")), tostring(LocalPlayer:GetAttribute("Inv_" .. id))))
+	if tool and not equipTool(tool) then return fail("equip") end
 	local util = remote("Farces", "UtiliserObjet")
-	if not util then return fail() end
+	if not util then return fail("no UtiliserObjet remote") end
 	local r = charRoot()
 	local tr = teacherRoot()
 	local head = character() and character():FindFirstChild("Head")
 	local fromPos = head and head.Position or (r and r.Position)
-	if not fromPos then return fail() end
+	if not fromPos then return fail("no head/root") end
 
 	if it.genre == "Lancer" then
 		if not tr then return fail() end
@@ -666,13 +867,24 @@ local function useItem(id, tool)
 		for _, c in ipairs(cands) do c.d = (c.pos - fromPos).Magnitude end
 		table.sort(cands, function(a, b) return a.d < b.d end)
 		local pickT = nil
-		if GEN.SAKIZU_WORST.lastTargetKey ~= "teacher" and cands[1] and (tr.Position - fromPos).Magnitude <= 68 then
+		local tNow = teacher()
+		local safeNow = (tNow and (tNow:GetAttribute("Absente") == true
+			or tNow:GetAttribute("TeteBaissee") == true or tNow:GetAttribute("Crise") == true))
+			or (workspace:GetAttribute("SalleSombre") == true and LocalPlayer:GetAttribute("Classe") ~= "Stinky")
+		local pool = {}
+		for _, c in ipairs(cands) do
+			if c.key ~= "teacher" and c.d >= 12 and c.d <= 55 and c.key ~= GEN.SAKIZU_WORST.lastTargetKey and c.key ~= lastTarget2 then
+				table.insert(pool, c)
+			end
+		end
+		table.sort(pool, function(a, b) return a.d > b.d end)
+		if #pool > 0 then pickT = pool[math.random(1, math.min(8, #pool))] end
+		if not pickT and safeNow then
 			for _, c in ipairs(cands) do if c.key == "teacher" then pickT = c break end end
 		end
-		if not pickT then for _, c in ipairs(cands) do
-			if c.key ~= GEN.SAKIZU_WORST.lastTargetKey and c.key ~= GEN.SAKIZU_WORST.lastClassmateKey and c.d <= 68 then pickT = c break end
-		end end
-		if not pickT then pickT = cands[1] end
+		if not pickT then return fail("no student in throw range") end
+		if not pickT then return fail("no student target") end
+		lastTarget2 = GEN.SAKIZU_WORST.lastTargetKey
 		GEN.SAKIZU_WORST.lastTargetKey = pickT.key
 		if pickT.key ~= "teacher" then GEN.SAKIZU_WORST.lastClassmateKey = pickT.key end
 		local target, targetName, dist0 = pickT.pos, pickT.name, pickT.d
@@ -690,30 +902,56 @@ local function useItem(id, tool)
 			target = target + Vector3.new(vel.X, 0, vel.Z) * flight
 		end
 		local dir = throwDirection(id, fromPos, target)
+		log(("THROW-FIRE id=%s target=%s dist=%.1f dir=%s"):format(id, targetName, dist0, serialize(dir)))
 		util:FireServer(id, dir)
 		lastThrowId = id
+		lastThrowAt = os.clock()
+		failUntil[id] = os.clock() + 2.5
 	elseif it.genre == "Siege" then
-		if darkOnly then return fail() end
-		local chair = findPath({ "Mobilier", "ChaiseProf" })
-		local seat = seatPartOf(chair)
-		if not seat then return fail() end
-		if seat.Occupant then return fail() end
-		for _, d in ipairs(workspace:GetChildren()) do
-			if d.Name:sub(1, 5) == "Piege" and d:IsA("Model") then
-				local pos = d:GetBoundingBox().Position
-				if (pos - (seat.Position + Vector3.new(0, 0.6, 0))).Magnitude < 1.6 then
-					return fail()
+		if darkOnly then return fail("darkOnly siege") end
+		local seat, chair = teacherChairSeat()
+		if not seat then return fail("no ChaiseProf seat") end
+		local seatTrap, seatTrapD = trapOnSeat(seat)
+		log(("SIEGE id=%s teacherChair=%s occupant=%s trapped=%s nearestPiegeDist=%s serverChair=%s"):format(id,
+			chair and chair:GetFullName() or "nil",
+			seat.Occupant and seat.Occupant.Parent and seat.Occupant.Parent.Name or "none",
+			tostring(seatTrap and seatTrap:GetFullName() or false),
+			seatTrapD and ("%.2f"):format(seatTrapD) or "nil", tostring(serverTrap.chair)))
+		if seatTrap then
+			trapLog("siege-" .. id, "TRAP-SKIP " .. id .. " teacher chair already trapped, not reinstalling")
+			if id == "MegaCoussin" or id == "Airbag" then return fail("teacher chair already trapped (expensive, hold item)") end
+			seat = nil
+		elseif seat.Occupant then
+			log("SIEGE teacher chair occupied, looking for empty chair")
+			if id == "MegaCoussin" or id == "Airbag" then return fail("teacher chair occupied (expensive, hold item)") end
+			seat = nil
+		end
+		if not seat then
+			local mob = classe() and classe():FindFirstChild("Mobilier")
+			local myPlace = LocalPlayer:GetAttribute("Place")
+			if mob then
+				for _, child in ipairs(mob:GetChildren()) do
+					local n = tonumber(child.Name:match("^ChaiseEleve_(%d+)$"))
+					if n and n ~= myPlace then
+						local cand = seatPartOf(child)
+						if cand and not cand.Occupant and not trapOnSeat(cand) then seat = cand break end
+					end
 				end
 			end
+			if not seat then return fail("no empty untrapped chair") end
+			log("SIEGE fallback empty chair " .. seat:GetFullName())
 		end
+		if tr and (seat.Position - tr.Position).Magnitude < 14 and workspace:GetAttribute("SalleSombre") ~= true then return fail("seat too close teacher") end
 		if r and (seat.Position - r.Position).Magnitude > 10.5 then
 			teleportTo(seat.Position + Vector3.new(0, 3, 4), seat.Position)
 			task.wait(0.25)
 			r = charRoot()
-			if r and (seat.Position - r.Position).Magnitude > 11.3 then return fail() end
+			if r and (seat.Position - r.Position).Magnitude > 11.3 then return fail("too far from chair after teleport") end
 		end
+		log(("SIEGE-FIRE id=%s seat=%s dist=%.1f"):format(id, seat:GetFullName(), r and (seat.Position - r.Position).Magnitude or -1))
 		util:FireServer(id, seat)
 		task.wait(0.15)
+		logTrapState("after siege " .. id)
 		sitOwnSeat()
 	elseif it.genre == "Meuble" then
 		local spec = MEUBLE[id]
@@ -724,21 +962,36 @@ local function useItem(id, tool)
 				if model then break end
 			end
 		end
-		if not model then return fail() end
+		if not model then return fail("meuble model not found") end
 		part = model:IsA("BasePart") and model or model:FindFirstChildWhichIsA("BasePart", true)
-		if not part then return fail() end
+		if not part then return fail("meuble part not found") end
+		if id == "Araignee" or id == "SelCafe" then
+			local trapped, why = deskTrapped()
+			log(("MEUBLE-DESK id=%s target=%s part=%s deskTrapped=%s why=%s"):format(id, model:GetFullName(), part:GetFullName(), tostring(trapped), tostring(why)))
+			if trapped then
+				trapLog("desk-" .. id, "TRAP-SKIP " .. id .. " Her desk already trapped (" .. tostring(why) .. "), not reinstalling")
+				return fail("Her desk already trapped")
+			end
+		end
 		local center = model:IsA("Model") and model:GetBoundingBox().Position or part.Position
 		if darkOnly and tr and (center - tr.Position).Magnitude < 14 then
 			return fail()
 		end
+		if tr and (center - tr.Position).Magnitude < 14 and workspace:GetAttribute("SalleSombre") ~= true then return fail("meuble too close teacher") end
 		if r and (center - r.Position).Magnitude > (spec.dist - 2) then
 			teleportTo(center + Vector3.new(0, 3, 5), center)
 			task.wait(0.25)
 			r = charRoot()
 			if r and (center - r.Position).Magnitude > spec.dist - 0.4 then return fail() end
 		end
+		log(("MEUBLE-FIRE id=%s part=%s center=%s"):format(id, part:GetFullName(), serialize(center)))
+		local invBefore = tonumber(LocalPlayer:GetAttribute("Inv_" .. id)) or 0
 		util:FireServer(id, part)
-		task.wait(0.15)
+		task.wait(0.4)
+		if (tonumber(LocalPlayer:GetAttribute("Inv_" .. id)) or 0) >= invBefore and invBefore > 0 then
+			failUntil[id] = os.clock() + 30
+		end
+		if id == "Araignee" then logTrapState("after meuble " .. id) end
 		sitOwnSeat()
 	elseif it.genre == "Sol" then
 		if not tr then return fail() end
@@ -760,6 +1013,7 @@ local function useItem(id, tool)
 			local head2 = character() and character():FindFirstChild("Head")
 			if head2 and (point - head2.Position).Magnitude > 13.4 then return fail() end
 		end
+		log(("SOL-FIRE id=%s point=%s"):format(id, serialize(point)))
 		util:FireServer(id, point)
 		task.wait(0.15)
 		sitOwnSeat()
@@ -782,6 +1036,7 @@ local function useItem(id, tool)
 		sitOwnSeat()
 	else
 		util:FireServer(id)
+		failUntil[id] = os.clock() + 5
 	end
 	lastActionAt = os.clock()
 	lastItemId = id
@@ -826,29 +1081,47 @@ local function teacherState()
 		and LocalPlayer:GetAttribute("Classe") ~= "Stinky"
 	local trp, rp = teacherRoot(), charRoot()
 	st.teacherDist = (trp and rp) and (trp.Position - rp.Position).Magnitude or 999
-	st.hardSafe = st.absent or st.blind or st.headDown or st.crise
+	st.hardSafe = st.absent or st.headDown or st.crise
 	st.safeWindow = st.hardSafe or st.dark
 	darkOnly = st.dark and not st.hardSafe
 	return st
 end
 
+local toolFirstSeen = {}
 local function pickAction(st)
 	local tools = toolsById()
+	for id in pairs(toolFirstSeen) do if not tools[id] then toolFirstSeen[id] = nil end end
+	for id in pairs(tools) do if not toolFirstSeen[id] then toolFirstSeen[id] = os.clock() end end
 	local candidates = {}
 	for id, tool in pairs(tools) do
 		local it = ITEMS[id]
-		if it and id ~= "Sifflet" and id ~= "Tablette" and os.clock() >= (failUntil[id] or 0) then
-			local ok = true
-			if it.genre == "Secours" then ok = st.puni ~= nil end
-			if id == "Pomme" then ok = st.soupcon >= 55 and not st.absent end
-			if id == "CleBureau" then ok = not st.absent and st.soupcon >= 40 end
-			if id == "Micro" then ok = true end
-			if (it.genre == "Siege" or it.genre == "Meuble" or it.genre == "Sol" or it.genre == "Point") and not st.safeWindow and not (it.genre == "Point" and st.teacherDist > 35 and not st.vu and not st.vuCoin) then
-				ok = false
+		if it and id ~= "Bonbon" and id ~= "Haricots" and id ~= "BouleNeige" and id ~= "Bonbon" and id ~= "Haricots" and id ~= "Sifflet" and id ~= "Tablette" and os.clock() >= (failUntil[id] or 0) then
+			local ok = tool.Parent ~= nil and not CollectionService:HasTag(tool, "Nourriture")
+			local sacCsv = tostring(LocalPlayer:GetAttribute("Sac") or "")
+			local inSac = ("," .. sacCsv .. ","):find("," .. id .. ",", 1, true) ~= nil
+			local stock = tonumber(LocalPlayer:GetAttribute("Inv_" .. id)) or 0
+			if id == "Pigeon" then stock = tonumber(LocalPlayer:GetAttribute("Pigeons")) or 0
+			elseif id == "Telecommande" then stock = tonumber(LocalPlayer:GetAttribute("Telecommande")) or 0
+			elseif id == "Peinture" then stock = 1 end
+			if stock <= 0 then ok = false end
+			if not inSac and id ~= "Pigeon" and id ~= "Telecommande" and id ~= "Peinture" and it.genre ~= "Secours" then ok = false end
+			if it.genre == "Secours" then ok = ok and st.puni ~= nil end
+			if id == "Pomme" then ok = ok and st.soupcon >= 40 and not st.absent end
+			if id == "CleBureau" then ok = ok and not st.absent and st.soupcon >= 40 end
+			
+			if id == "Telecommande" then ok = ok and LocalPlayer:GetAttribute("Enceinte") == true end
+			if id == "Sifflet" then ok = false end
+			if it.genre == "Lancer" and os.clock() - lastThrowAt < 1.0 then ok = false end
+			if (it.genre == "Siege" or it.genre == "Meuble" or it.genre == "Sol" or it.genre == "Point") and not st.safeWindow then
+				local farSafe = st.teacherDist > 30 and not st.vu and not st.vuCoin and st.soupcon < 20
+					and id ~= "MegaCoussin" and id ~= "Airbag" and id ~= "Araignee" and id ~= "SelCafe"
+				if not farSafe and not (it.genre == "Point" and st.teacherDist > 35 and not st.vu and not st.vuCoin) then
+					ok = false
+				end
 			end
 			if id == "Fumigene" then
 				local fin = tonumber(workspace:GetAttribute("PhaseFin"))
-				ok = st.safeWindow and fin ~= nil and (fin - workspace:GetServerTimeNow()) < 25
+				ok = ok and st.safeWindow and fin ~= nil and (fin - workspace:GetServerTimeNow()) < 25
 			end
 			if id == "Reveil" then
 				local fin = tonumber(workspace:GetAttribute("PhaseFin"))
@@ -856,15 +1129,49 @@ local function pickAction(st)
 					and type(workspace:GetAttribute("ReveilArmoire")) ~= "number"
 			end
 			if id == "Enceinte" and LocalPlayer:GetAttribute("Enceinte") then ok = false end
+			if ok and (id == "Araignee" or id == "SelCafe") then
+				local trapped, why = deskTrapped()
+				if trapped then ok = false trapLog("pick-desk-" .. id, "TRAP-SKIP pick " .. id .. " desk trapped: " .. tostring(why)) end
+			end
+			if ok and it.genre == "Siege" and (id == "MegaCoussin" or id == "Airbag") then
+				local seat = teacherChairSeat()
+				if not seat or seat.Occupant or trapOnSeat(seat) then
+					ok = false
+					trapLog("pick-siege-" .. id, "TRAP-SKIP pick " .. id .. " teacher chair occupied/trapped")
+				end
+			end
+			if ok and id == "SelCafe" and not findPath({ "Objets", "Tasse" }) then ok = false end
+			if ok and id == "Souris" and workspace:FindFirstChild("SourisMecanique") then ok = false end
+			if ok and id == "Briquet" and workspace:GetAttribute("FeuPoubelle") then ok = false end
+			if ok and id == "SeauConfettis" and workspace:FindFirstChild("SeauSurLaPorte") then ok = false end
 			if ok then
 				local s = score(id)
+				local age = os.clock() - (toolFirstSeen[id] or os.clock())
+				if it.genre ~= "Secours" and id ~= "Pomme" and id ~= "CleBureau" and id ~= "Fumigene" and id ~= "Reveil" then
+					s = s + math.min(60, age * 2)
+				end
+				if id == "Micro" then s = s + 40 end
+				if id == "Enceinte" then s = s + 30 end
 				if id == lastItemId or id == lastThrowId then s = s * 0.05 end
 				if st.safeWindow and it.grosse then s = s * 2 end
 				table.insert(candidates, { id = id, tool = tool, s = s })
 			end
 		end
 	end
+	if phase() == "Cours" and not st.puni and not st.vu and st.soupcon < 45 and not tools.Pigeon and (tonumber(LocalPlayer:GetAttribute("Pigeons")) or 0) > 0 and os.clock() >= (failUntil.Pigeon or 0) then
+		table.insert(candidates, { id = "Pigeon", tool = nil, s = 120 })
+	end
+	if phase() == "Cours" and not st.puni and not st.vu and st.soupcon < 45 and not tools.Telecommande and (tonumber(LocalPlayer:GetAttribute("Telecommande")) or 0) > 0
+		and LocalPlayer:GetAttribute("Enceinte") == true and os.clock() >= (failUntil.Telecommande or 0) then
+		table.insert(candidates, { id = "Telecommande", tool = nil, s = 90 })
+	end
 	table.sort(candidates, function(a, b) return a.s > b.s end)
+	if os.clock() - (trapLogAt.candidates or 0) > 2 then
+		trapLogAt.candidates = os.clock()
+		local parts = {}
+		for i = 1, math.min(8, #candidates) do parts[i] = candidates[i].id .. "=" .. ("%.0f"):format(candidates[i].s) .. "(age" .. ("%.0f"):format(os.clock() - (toolFirstSeen[candidates[i].id] or os.clock())) .. "s)" end
+		log("ITEM candidates: " .. table.concat(parts, " ") .. " safe=" .. tostring(st.safeWindow) .. " dark=" .. tostring(st.dark) .. " soupcon=" .. tostring(st.soupcon) .. " teacherDist=" .. ("%.0f"):format(st.teacherDist or 999))
+	end
 	return candidates[1], tools
 end
 
@@ -888,8 +1195,29 @@ local PRANK_ACTIONS = {
 	["grab the paint"] = true, ["stick a wanted poster"] = true,
 	["take it"] = true, ["hide a mega whoopee cushion"] = true,
 	["pull the fire alarm"] = true,
+	["make the school dance!"] = true, ["dive in mystery soup"] = true,
+	["eat giant burger"] = true, ["quack giant duck"] = true,
+	["spin merry-go-round"] = true,
+	["pick up"] = true,
 }
-local promptCooldown = {}
+local promptCooldown, actionCooldown, recreAttempted = {}, {}, {}
+local boardPending, boardGen = false, 0
+task.spawn(function()
+	local farces = ReplicatedStorage:WaitForChild("Farces", 10)
+	local bazar = ReplicatedStorage:WaitForChild("Bazar", 10)
+	local ecrire = farces and farces:WaitForChild("EcrireTableau", 10)
+	local dessin = bazar and bazar:WaitForChild("Dessin", 10)
+	if ecrire and dessin then
+		ecrire.OnClientEvent:Connect(function(list)
+			if boardPending and CFG.autoPlay and not destroyed and type(list) == "table" then
+				boardPending = false
+				log("BOARD LIST " .. serialize(list))
+				dessin:FireServer("Visage")
+				log("BOARD SENT Dessin Visage")
+			end
+		end)
+	end
+end)
 local function promptSupport(prompt)
 	local parent = prompt.Parent
 	if parent and (parent:IsA("BasePart") or parent:IsA("Attachment")) then return parent end
@@ -900,7 +1228,7 @@ local function promptSupport(prompt)
 end
 local promptCache, promptCacheAt = nil, 0
 local function allPrompts()
-	if promptCache and os.clock() - promptCacheAt < 4 then return promptCache end
+	if promptCache and os.clock() - promptCacheAt < 1 then return promptCache end
 	local list = {}
 
 	for _, d in ipairs(workspace:GetDescendants()) do
@@ -919,31 +1247,54 @@ local function allPrompts()
 	promptCache, promptCacheAt = list, os.clock()
 	return list
 end
-local function tryInteract(st, keyOnly)
+local function tryInteract(st, keyOnly, outsideOnly)
 	if not CFG.interact or not CFG.teleport then return nil end
 	local now = os.clock()
-	local best, bestScore = nil, (phase() == "Recre" and 20 or 35)
+	local best, bestScore = nil, 15
+	local candLog = {}
 	for _, e in ipairs(allPrompts()) do
 		local pr = e.prompt
 		local action = pr.ActionText:lower()
 		local object = pr.ObjectText:lower()
 		local isKey = object == "classroom key" and action == "take"
 		if keyOnly and not isKey then continue end
+		if outsideOnly and not (action == "spin merry-go-round" or action == "make the school dance!" or action == "dive in mystery soup"
+			or action == "eat giant burger" or action == "quack giant duck"
+			) then continue end
 		if phase() == "Rentree" and e.zone ~= "Classe" then continue end
+		if phase() == "Recre" and recreAttempted[pr] then continue end
+		if phase() == "Recre" and e.zone == "Classe" and workspace:GetAttribute("ClasseOuverte") ~= true and action ~= "unlock" then continue end
+		if action == "pick up" and object ~= "pigeon" then continue end
+		if action == "pick up" and object == "pigeon" and (tonumber(LocalPlayer:GetAttribute("Pigeons")) or 0) >= 3 then continue end
+		if (action == "make the school dance!" or action == "dive in mystery soup" or action == "eat giant burger"
+			or action == "quack giant duck") and not st.hardSafe and phase() ~= "Recre" then continue end
+		if action == "spin merry-go-round" and phase() ~= "Recre" then continue end
 		if (action == "turn off the lights" or action == "close the shutters")
 			and not st.hardSafe and not st.dark
-			and (LocalPlayer:GetAttribute("Vu") == true or LocalPlayer:GetAttribute("VuCoin") == true) then continue end
+			and (LocalPlayer:GetAttribute("Vu") == true or LocalPlayer:GetAttribute("VuCoin") == true
+				or (tonumber(LocalPlayer:GetAttribute("Soupcon")) or 0) >= 20) then continue end
 		if pr.Enabled and pr.MaxActivationDistance > 0 and ((PRANK_ACTIONS[action] and not (action == "unlock" and object ~= "classroom door") and not (action == "take it" and object ~= "fire extinguisher")) or isKey)
-			and now >= (promptCooldown[pr] or 0) and action ~= lastItemId then
+			and now >= (promptCooldown[pr] or 0) and now >= (actionCooldown[action] or 0) then
 			if e.zone == "lounge" and not (st.absent and st.safeLeft and st.safeLeft > 10)
 				and not (phase() == "Recre" and isKey) then
 				continue
 			end
 			if action == "flip the desk" and LocalPlayer:GetAttribute("Place")
 				and pr:GetFullName():find("TableEleve_" .. string.format("%02d", LocalPlayer:GetAttribute("Place")), 1, true) then continue end
+			if action == "take it" and (not st.hardSafe or toolsById().Extincteur
+				or (tonumber(LocalPlayer:GetAttribute("Extincteur")) or 0) > 0) then continue end
 			if action == "unlock" and (not LocalPlayer:GetAttribute("CleClasse") or workspace:GetAttribute("ClasseOuverte")) then continue end
+			if action == "hide a mega whoopee cushion" then
+				local seat = teacherChairSeat()
+				local trapped = seat and trapOnSeat(seat) or nil
+				if trapped then
+					trapLog("prompt-mega", "TRAP-SKIP prompt hide mega, teacher chair already trapped")
+					continue
+				end
+				if seat and seat.Occupant then continue end
+			end
 			if isKey and LocalPlayer:GetAttribute("CleClasse") then continue end
-			if phase() == "Cours" and not st.safeWindow and e.zone ~= "Classe" then continue end
+			if phase() == "Cours" and not st.hardSafe and e.zone ~= "Classe" then continue end
 			if action == "open the shutters" or action == "open the window" or action == "turn on the lights" then continue end
 			if action == "turn off the lights" and st.lightsOff then continue end
 			if action == "close the shutters" and (st.shutters or 0) >= 1 then continue end
@@ -960,16 +1311,20 @@ local function tryInteract(st, keyOnly)
 				end
 				local score = isKey and 100 or (e.zone == "lounge" and 80 or 50)
 			if not st.dark and (action == "turn off the lights" or action == "close the shutters") then
-				score = score + 500
+				score = score + (action == "close the shutters" and 520 or 500)
 			end
 			local ACTION_SCORE = {
 				["stick a wanted poster"] = 60, ["turn on the tap"] = 55,
 				["hack the projector"] = 50, ["fake announcement"] = 50,
-				["tear down the poster"] = 70, ["roll the globe"] = 35,
-				["knock over the bookshelf"] = 30, ["grab the paint"] = 30, ["hide a mega whoopee cushion"] = 60,
-				["pull the fire alarm"] = 20,
-				["erase the board"] = 40, ["flip the desk"] = 55,
+				["tear down the poster"] = 40, ["roll the globe"] = 35,
+				["knock over the bookshelf"] = 55, ["grab the paint"] = 55, ["hide a mega whoopee cushion"] = 60,
+				["pull the fire alarm"] = -80, ["take it"] = 70,
+				["erase the board"] = 40, ["flip the desk"] = (phase() == "Recre" and 55 or 35),
 				["unlock"] = (phase() == "Recre" and 70 or 0), ["yank the blinds"] = -80, ["move the clock forward"] = -80,
+				["write or draw on the board"] = 65, ["unplug the computer"] = 45, ["throw her papers"] = 45,
+				["hide her book"] = 45, ["bite her apple"] = 30, ["make the school dance!"] = 60,
+				["dive in mystery soup"] = 40, ["eat giant burger"] = 40, ["quack giant duck"] = 40,
+				["spin merry-go-round"] = 30, ["pick up"] = 35,
 			}
 			score = score + (ACTION_SCORE[action] or 0)
 			if st.dark and (action == "turn on the lights" or action == "open the shutters"
@@ -977,20 +1332,34 @@ local function tryInteract(st, keyOnly)
 				continue
 			end
 				score = score - (pos - r.Position).Magnitude * 0.1
+				table.insert(candLog, { action = action, object = object, zone = e.zone, score = score, path = pr:GetFullName() })
 				if score > bestScore then best, bestScore = { e = e, pos = pos }, score end
 			end
 		end
 	end
+	table.sort(candLog, function(a, b) return a.score > b.score end)
+	local topParts = {}
+	for i = 1, math.min(8, #candLog) do topParts[i] = candLog[i].action .. "/" .. candLog[i].object .. "=" .. ("%.0f"):format(candLog[i].score) end
+	local objSig = table.concat(topParts, "|")
+	if #candLog > 0 and (objSig ~= trapLogAt.objSig or os.clock() - (trapLogAt.objAt or 0) > 2) then
+		trapLogAt.objSig, trapLogAt.objAt = objSig, os.clock()
+		log(("OBJ phase=%s keyOnly=%s candidates=%d top: %s"):format(tostring(phase()), tostring(keyOnly), #candLog, table.concat(topParts, " | ")))
+	end
 	if not best then return nil end
 	local pr = best.e.prompt
-	promptCooldown[pr] = now + ((pr.ActionText:lower() == "unplug the computer" or pr.ActionText:lower() == "bite her apple" or pr.ActionText:lower() == "take it" or pr.ActionText:lower() == "grab the paint" or pr.ActionText:lower() == "hide a mega whoopee cushion" or pr.ActionText:lower() == "pull the fire alarm") and 60 or (st.dark and 1.5 or 6))
+	log(("OBJ-FIRE action=%q object=%q zone=%s score=%.0f path=%s pos=%s"):format(pr.ActionText, pr.ObjectText, best.e.zone, bestScore, pr:GetFullName(), serialize(best.pos)))
+	promptCooldown[pr] = now + 1.5
 	local toSeat = mySeatModel()
 	local seatPos = toSeat and seatPartOf(toSeat) and seatPartOf(toSeat).Position
 	local standDist = math.min(3, pr.MaxActivationDistance * 0.7)
 	local seatDir = seatPos and (seatPos - best.pos) or Vector3.new(0, 0, 3)
 	seatDir = Vector3.new(seatDir.X, 0, seatDir.Z)
 	if seatDir.Magnitude < 0.1 then seatDir = Vector3.new(0, 0, 3) end
-	teleportTo(best.pos + Vector3.new(0, 1.5, 0) + seatDir.Unit * standDist, best.pos)
+	if pr.ActionText:lower() == "write or draw on the board" then
+		teleportTo(Vector3.new(best.pos.X, best.pos.Y - 3, best.pos.Z) + seatDir.Unit * 2, best.pos)
+	else
+		teleportTo(best.pos + Vector3.new(0, 1.5, 0) + seatDir.Unit * standDist, best.pos)
+	end
 	task.wait(0.25)
 	local triggered = false
 	local promptConn = pr.Triggered:Connect(function() triggered = true end)
@@ -1000,15 +1369,28 @@ local function tryInteract(st, keyOnly)
 		local ph = phase()
 		if ph == "Recre" then
 			local isKey = pr.ObjectText:lower() == "classroom key" and pr.ActionText:lower() == "take"
-			return isKey or teacherInLounge()
+			local act = pr.ActionText:lower()
+			local outside = act == "spin merry-go-round" or act == "make the school dance!" or act == "dive in mystery soup"
+				or act == "eat giant burger" or act == "quack giant duck"
+				
+			return isKey or outside or (teacherInLounge() and (workspace:GetAttribute("ClasseOuverte") == true or pr.ActionText:lower() == "unlock"))
 		end
 		if ph ~= "Cours" and ph ~= "Rentree" then return false end
 		local ts = teacherState()
+		if pr.ActionText:lower() == "take it" then return ts.hardSafe end
+		if ph == "Cours" and best.e.zone ~= "Classe" then return ts.hardSafe end
 		return ts.safeWindow or ((ts.teacherDist or 0) > 30 and LocalPlayer:GetAttribute("VuCoin") ~= true and (tonumber(LocalPlayer:GetAttribute("Soupcon")) or 0) < 20 and not ts.turning)
 	end
 	local actNow = pr.ActionText:lower()
-	if actNow == "open the shutters" or actNow == "open the window" or actNow == "turn on the lights" then promptConn:Disconnect() sitOwnSeat() return "abort undo " .. actNow end
+	if actNow == "open the shutters" or actNow == "open the window" or actNow == "turn on the lights" then log("OBJ-ABORT undo flipped: " .. actNow) promptConn:Disconnect() sitOwnSeat() return "abort undo " .. actNow end
+	log("OBJ stillOk=" .. tostring(stillOk()) .. " vu=" .. tostring(LocalPlayer:GetAttribute("Vu")) .. " soupcon=" .. tostring(LocalPlayer:GetAttribute("Soupcon")))
 	if stillOk() and fireproximityprompt then
+		if pr.ActionText:lower() == "write or draw on the board" then
+			boardGen += 1
+			local myGen = boardGen
+			boardPending = true
+			task.delay(5, function() if boardGen == myGen then boardPending = false end end)
+		end
 		pcall(fireproximityprompt, pr)
 		task.wait(0.12)
 	end
@@ -1024,11 +1406,23 @@ local function tryInteract(st, keyOnly)
 		end)
 	end
 	task.wait(0.1)
+	log(("OBJ-RESULT action=%q object=%q triggered=%s cle=%s classeOuverte=%s"):format(pr.ActionText, pr.ObjectText, tostring(triggered), tostring(LocalPlayer:GetAttribute("CleClasse")), tostring(workspace:GetAttribute("ClasseOuverte"))))
 	promptConn:Disconnect()
+	if triggered then
+		promptCooldown[pr] = os.clock() + ((pr.ActionText:lower() == "unplug the computer" or pr.ActionText:lower() == "bite her apple" or pr.ActionText:lower() == "take it" or pr.ActionText:lower() == "grab the paint" or pr.ActionText:lower() == "hide a mega whoopee cushion" or pr.ActionText:lower() == "pull the fire alarm") and 60 or (teacherState().dark and 1.5 or 6))
+		local actCd = pr.ActionText:lower()
+		if actCd == "write or draw on the board" or actCd == "stick a wanted poster" or actCd == "grab the paint" then
+			actionCooldown[actCd] = os.clock() + 15
+		end
+		if phase() == "Recre" and actCd ~= "unlock"
+			and not (actCd == "take" and pr.ObjectText:lower() == "classroom key") then
+			recreAttempted[pr] = true
+		end
+	end
 	lastActionAt, lastItemId = os.clock(), pr.ActionText:lower()
 	if triggered and pr.ObjectText:lower() == "classroom key" then GEN.SAKIZU_WORST.hasKey = true end
 	if workspace:GetAttribute("ClasseOuverte") then GEN.SAKIZU_WORST.hasKey = false end
-	if not teacherState().dark then task.wait(0.15) sitOwnSeat() end
+	if (phase() == "Cours" or phase() == "Rentree") and not teacherState().dark then task.wait(0.15) sitOwnSeat() end
 	return "interact " .. pr.ActionText
 end
 
@@ -1044,7 +1438,44 @@ local function keyPromptAvailable()
 	return false
 end
 
-local soupconPaused = false
+
+local sprayReadyAt, sprayBusy = 0, false
+local function sprayTeacher(st)
+	if sprayBusy or destroyed or phase() ~= "Cours" then return false end
+	if st.absent or not st.safeWindow or st.vu or st.soupcon >= 35 then return false end
+	if LocalPlayer:GetAttribute("SacOuvert") then return false end
+	if (tonumber(LocalPlayer:GetAttribute("Extincteur")) or 0) <= 0 then return false end
+	local tool = toolsById().Extincteur
+	local tr = teacherRoot()
+	local remoteExt = remote("Farces", "Extincteur")
+	if not tool or not tr or not remoteExt then return false end
+	if not equipTool(tool) then return false end
+	sprayBusy = true
+	sprayReadyAt = os.clock() + 60
+	log(("SPRAY start charge=%s teacherDist=%.1f safe=%s dark=%s"):format(tostring(LocalPlayer:GetAttribute("Extincteur")), st.teacherDist or 999, tostring(st.safeWindow), tostring(st.dark)))
+	local r = charRoot()
+	if r and (tr.Position - r.Position).Magnitude > 14 then
+		teleportTo(tr.Position + Vector3.new(0, 2, 10), tr.Position)
+		task.wait(0.25)
+	end
+	local target = tr.Position + Vector3.new(0, 0.8, 0)
+	pcall(function() remoteExt:FireServer("debut", target) end)
+	local sprayEnd = os.clock() + 1.2
+	while os.clock() < sprayEnd and not destroyed and CFG.autoPlay and phase() == "Cours"
+		and (tonumber(LocalPlayer:GetAttribute("Extincteur")) or 0) > 0 do
+		task.wait(0.1)
+		local trNow = teacherRoot()
+		if trNow then pcall(function() remoteExt:FireServer("viser", trNow.Position + Vector3.new(0, 0.8, 0)) end) end
+	end
+	pcall(function() remoteExt:FireServer("fin") end)
+	log("SPRAY fin charge=" .. tostring(LocalPlayer:GetAttribute("Extincteur")))
+	sprayBusy = false
+	lastActionAt, lastItemId = os.clock(), "Extincteur"
+	if not teacherState().dark then sitOwnSeat() end
+	return true
+end
+
+local soupconPaused, vuRecoveryUntil = false, 0
 local function coursTick()
 	local st = teacherState()
 	if st.puni then
@@ -1059,6 +1490,15 @@ local function coursTick()
 	if LocalPlayer:GetAttribute("Place") == nil then return "no seat yet" end
 	if os.clock() - lastActionAt < CFG.actionGap then return "combo gap" end
 
+	if st.vu and not st.hardSafe then vuRecoveryUntil = os.clock() + 3 end
+	if os.clock() < vuRecoveryUntil and (st.vu or st.soupcon >= 10) and not st.hardSafe and (not st.dark or st.teacherDist < 14) then
+		if os.clock() >= sitRetryAt then sitRetryAt = os.clock() + 1 sitOwnSeat() end
+		return "vu recovery soupcon=" .. tostring(st.soupcon)
+	end
+	if st.soupcon >= 45 and not st.hardSafe and (not st.dark or st.soupcon >= 70) then
+		if os.clock() >= sitRetryAt then sitRetryAt = os.clock() + 1 sitOwnSeat() end
+		return "soupcon recovery " .. tostring(st.soupcon)
+	end
 	if st.soupcon >= CFG.soupconStop then soupconPaused = true end
 	if soupconPaused and st.soupcon <= CFG.soupconResume and not st.vu then
 		soupconPaused = false
@@ -1083,12 +1523,9 @@ local function coursTick()
 	local now = os.clock()
 	if CFG.interact and (st.safeWindow or (st.teacherDist > 30 and not st.vuCoin and st.soupcon < 20)) and not st.vu and st.soupcon < 35
 		then
-		local pk = pickAction(st)
-		local threw = false
-		if pk and ITEMS[pk.id] and ITEMS[pk.id].genre == "Lancer" then threw = useItem(pk.id, pk.tool) == true end
+		if os.clock() >= sprayReadyAt and sprayTeacher(st) then return "spray teacher" end
 		local res = tryInteract(st)
 		if res then return res end
-		if threw then return "threw, no interact" end
 	end
 	if st.vuCoin and not st.hardSafe and not st.dark then
 		if os.clock() >= sitRetryAt then sitRetryAt = os.clock() + 1 sitOwnSeat() end
@@ -1099,7 +1536,7 @@ local function coursTick()
 		return "teacher close, staying still"
 	end
 	local pick = pickAction(st)
-	if not st.vu and now >= shoutReadyAt and (not pick or lastItemId ~= "Crier") and math.random() < 0.35 then
+	if not st.vu and now >= shoutReadyAt and (not pick or lastItemId ~= "Crier") and not pick and math.random() < 0.35 then
 		local crier = remote("Farces", "Crier")
 		if crier then
 			crier:FireServer()
@@ -1108,7 +1545,7 @@ local function coursTick()
 			return "shout"
 		end
 	end
-	if not st.vu and os.clock() >= peterReadyAt and (tonumber(LocalPlayer:GetAttribute("Pets")) or 0) > 0 and lastItemId ~= "Peter" and math.random() < 0.3 then
+	if not st.vu and os.clock() >= peterReadyAt and (tonumber(LocalPlayer:GetAttribute("Pets")) or 0) > 0 and lastItemId ~= "Peter" and not pick and math.random() < 0.3 then
 		local peter = remote("Farces", "Peter")
 		if peter then
 			peter:FireServer()
@@ -1136,9 +1573,60 @@ local function coursTick()
 		return "prank " .. pick.id
 	end
 
+	if now >= (deskSwapReadyAt or 0) then
+		local sacNow = tostring(LocalPlayer:GetAttribute("Sac") or "")
+		local want = nil
+		for _, id in ipairs({ "Sarbacane", "LanceVentouses", "BoulePuante", "Tarte", "Avion", "PeauBanane", "Coussin", "Reveil", "SeauConfettis" }) do
+			if (tonumber(LocalPlayer:GetAttribute("Inv_" .. id)) or 0) > 0
+				and not ("," .. sacNow .. ","):find("," .. id .. ",", 1, true) then want = id break end
+		end
+		local sacCountNow = 0
+		for _ in string.gmatch(sacNow, "[^,]+") do sacCountNow += 1 end
+		local capNow = 3 + (tonumber(LocalPlayer:GetAttribute("BonusSac")) or 0) + (tonumber(LocalPlayer:GetAttribute("Poches")) or 0)
+		local hasExhausted = false
+		for id in string.gmatch(sacNow, "[^,]+") do
+			if (tonumber(LocalPlayer:GetAttribute("Inv_" .. id)) or 0) <= 0 and id ~= "Boulette" then hasExhausted = true end
+		end
+		if want and (sacCountNow < capNow or hasExhausted) then
+			local hum = humanoid()
+			local seat = seatPartOf(mySeatModel())
+			if hum and seat and hum.SeatPart == seat and not st.vu and st.soupcon < 35 then
+				deskSwapReadyAt = now + 10
+				local pup = remote("Farces", "Pupitre")
+				if pup then
+					log("DESK-SWAP want=" .. want .. " sac=" .. sacNow)
+					local okOpen, resOpen = invokeTimeout(pup, "ouvrir")
+					log(("DESK-SWAP ouvrir ok=%s res=%s"):format(tostring(okOpen), serialize(resOpen)))
+					if okOpen and resOpen then
+						task.wait(0.3)
+						local cap = 3 + (tonumber(LocalPlayer:GetAttribute("BonusSac")) or 0) + (tonumber(LocalPlayer:GetAttribute("Poches")) or 0)
+						local sacListNow = {}
+						for id in string.gmatch(tostring(LocalPlayer:GetAttribute("Sac") or ""), "[^,]+") do table.insert(sacListNow, id) end
+						if #sacListNow >= cap then
+							local outId = nil
+							for _, id in ipairs(sacListNow) do
+								if (tonumber(LocalPlayer:GetAttribute("Inv_" .. id)) or 0) <= 0 then outId = id break end
+							end
+							outId = outId or sacListNow[#sacListNow]
+							if outId and outId ~= want then
+								local okR, resR = invokeTimeout(pup, "ranger", outId)
+								log(("DESK-SWAP ranger %s ok=%s res=%s sac=%s"):format(outId, tostring(okR), serialize(resR), tostring(LocalPlayer:GetAttribute("Sac"))))
+								task.wait(0.3)
+							end
+						end
+						local ok, res = invokeTimeout(pup, "prendre", want)
+						log(("DESK-SWAP prendre %s ok=%s res=%s sac=%s"):format(want, tostring(ok), serialize(res), tostring(LocalPlayer:GetAttribute("Sac"))))
+						task.wait(0.3)
+						invokeTimeout(pup, "fermer")
+					end
+					return "desk swap " .. want
+				end
+			end
+		end
+	end
 	local sacCsv = tostring(LocalPlayer:GetAttribute("Sac") or "")
 	local sacCount = sacCsv == "" and 0 or select(2, sacCsv:gsub(",", ",")) + 1
-	if now >= feuilleReadyAt and not toolsById().Boulette and sacCount < 3 then
+	if now >= feuilleReadyAt and (tonumber(LocalPlayer:GetAttribute("Inv_Boulette")) or 0) <= 1 and sacCount <= 3 + (tonumber(LocalPlayer:GetAttribute("BonusSac")) or 0) + (tonumber(LocalPlayer:GetAttribute("Poches")) or 0) then
 		local hum = humanoid()
 		local seat = seatPartOf(mySeatModel())
 		if not (hum and seat and hum.SeatPart == seat) then
@@ -1152,12 +1640,84 @@ local function coursTick()
 			lastActionAt = now
 			task.spawn(function()
 				if destroyed then return end
-				pcall(function() return pup:InvokeServer("feuille") end)
+				invokeTimeout(pup, "feuille")
 			end)
 			return "paper"
 		end
 	end
 	return "no items"
+end
+
+local function logInventory(reason)
+	local sac = {}
+	for id in string.gmatch(tostring(LocalPlayer:GetAttribute("Sac") or ""), "[^,]+") do sac[id] = true end
+	local tools = toolsById()
+	local invParts, idleParts, sacParts = {}, {}, {}
+	local ids = {}
+	for id in pairs(ITEMS) do table.insert(ids, id) end
+	table.sort(ids)
+	for _, id in ipairs(ids) do
+		local inv = tonumber(LocalPlayer:GetAttribute("Inv_" .. id)) or 0
+		if inv > 0 or sac[id] or tools[id] then
+			table.insert(invParts, id .. ":inv" .. inv .. (sac[id] and ",sac" or "") .. (tools[id] and ",tool" or ",NO-TOOL"))
+		end
+		if inv > 0 and not sac[id] and not tools[id] then table.insert(idleParts, id .. "(inv" .. inv .. ",not-in-sac)") end
+		if sac[id] and not tools[id] then table.insert(idleParts, id .. "(sac,no-tool)") end
+		if tools[id] and not sac[id] then table.insert(sacParts, id .. "(tool,not-in-sac)") end
+	end
+	for id, tool in pairs(tools) do
+		if not ITEMS[id] then table.insert(idleParts, id .. "(tool-no-ITEMS-entry@" .. tostring(tool.Parent and tool.Parent.Name) .. ")") end
+	end
+	log(("INVENTORY[%s] phase=%s sac=%s capacityNote=see BUY-CHECK"):format(tostring(reason), tostring(phase()), tostring(LocalPlayer:GetAttribute("Sac"))))
+	log("INVENTORY items: " .. (#invParts > 0 and table.concat(invParts, " ") or "none"))
+	log("INVENTORY idle: " .. (#idleParts > 0 and table.concat(idleParts, " ") or "none") .. " | tool-not-in-sac: " .. (#sacParts > 0 and table.concat(sacParts, " ") or "none"))
+	local usedParts, missParts = {}, {}
+	for _, id in ipairs(ids) do
+		if usedPranks[id] then table.insert(usedParts, id .. "x" .. usedPranks[id])
+		else table.insert(missParts, id .. "(" .. tostring(missPranks[id] or (tools[id] and "in-tool-not-used" or "not-owned")) .. ")") end
+	end
+	log("CHECKLIST attempted: " .. (#usedParts > 0 and table.concat(usedParts, " ") or "none"))
+	log("CHECKLIST miss: " .. (#missParts > 0 and table.concat(missParts, " ") or "none"))
+	log(("INVENTORY extras Extincteur=%s Telecommande=%s Pigeons=%s Enceinte=%s Pets=%s"):format(
+		tostring(LocalPlayer:GetAttribute("Extincteur")), tostring(LocalPlayer:GetAttribute("Telecommande")),
+		tostring(LocalPlayer:GetAttribute("Pigeons")), tostring(LocalPlayer:GetAttribute("Enceinte")), tostring(LocalPlayer:GetAttribute("Pets"))))
+end
+local function logSnapshot(reason)
+	local t = teacher()
+	log(("STATE[%s] phase=%s jour=%s cours=%s timeLeft=%s hearts=%s/%s coins=%s ptsJour=%s quota=%s/%s place=%s sac=%s cle=%s soupcon=%s vu=%s vuCoin=%s puni=%s"):format(
+		tostring(reason), tostring(phase()), tostring(workspace:GetAttribute("Jour")), tostring(workspace:GetAttribute("Cours")),
+		tostring(workspace:GetAttribute("PhaseFin") and math.floor(workspace:GetAttribute("PhaseFin") - workspace:GetServerTimeNow())),
+		tostring(LocalPlayer:GetAttribute("Coeurs")), tostring(LocalPlayer:GetAttribute("CoeursMax")),
+		tostring(LocalPlayer:GetAttribute("Coins")), tostring(LocalPlayer:GetAttribute("BetisesJour")),
+		tostring(workspace:GetAttribute("Betises")), tostring(workspace:GetAttribute("BetisesQuota")),
+		tostring(LocalPlayer:GetAttribute("Place")), tostring(LocalPlayer:GetAttribute("Sac")),
+		tostring(LocalPlayer:GetAttribute("CleClasse")), tostring(LocalPlayer:GetAttribute("Soupcon")),
+		tostring(LocalPlayer:GetAttribute("Vu")), tostring(LocalPlayer:GetAttribute("VuCoin")), tostring(LocalPlayer:GetAttribute("Puni"))))
+	log("STATE workspace attrs: " .. attrsStr(workspace))
+	log("STATE player attrs: " .. attrsStr(LocalPlayer))
+	log("STATE teacher attrs: " .. attrsStr(t))
+	local toolParts = {}
+	for id, tool in pairs(toolsById()) do table.insert(toolParts, id .. "@" .. tostring(tool.Parent and tool.Parent.Name)) end
+	table.sort(toolParts)
+	log("STATE tools: " .. table.concat(toolParts, " "))
+	logInventory(reason)
+end
+local function logCensus(reason)
+	local prompts = {}
+	for _, d in ipairs(workspace:GetDescendants()) do
+		if d:IsA("ProximityPrompt") then table.insert(prompts, d) end
+	end
+	table.sort(prompts, function(a, b) return a:GetFullName() < b:GetFullName() end)
+	local enabled = 0
+	for i, pr in ipairs(prompts) do
+		if pr.Enabled then enabled = enabled + 1 end
+		local sup = promptSupport(pr)
+		local pos = sup and (sup:IsA("Attachment") and sup.WorldPosition or sup.Position) or nil
+		log(("CENSUS[%s] %d/%d path=%s action=%q object=%q hold=%s dist=%s enabled=%s pos=%s"):format(
+			tostring(reason), i, #prompts, pr:GetFullName(), pr.ActionText, pr.ObjectText,
+			tostring(pr.HoldDuration), tostring(pr.MaxActivationDistance), tostring(pr.Enabled), serialize(pos)))
+	end
+	log(("CENSUS[%s] DONE total=%d enabled=%d disabled=%d"):format(tostring(reason), #prompts, enabled, #prompts - enabled))
 end
 
 local claimFailed = {}
@@ -1166,7 +1726,7 @@ local function claimGifts()
 	local reclamer = remote("Progression", "Reclamer")
 	if not reclamer then return end
 	if LocalPlayer:GetAttribute("CadeauDispo") == true and not claimFailed.daily then
-		local ok, res = pcall(function() return reclamer:InvokeServer("CadeauJour") end)
+		local ok, res = invokeTimeout(reclamer, "CadeauJour")
 		if ok and res == false then claimFailed.daily = true end
 	end
 	local temps = tonumber(LocalPlayer:GetAttribute("TempsJeu")) or 0
@@ -1174,7 +1734,7 @@ local function claimGifts()
 	for n in string.gmatch(LocalPlayer:GetAttribute("CadeauxPris") or "", "%d+") do pris[tonumber(n)] = true end
 	for i, minutes in ipairs({ 5, 10, 20, 30 }) do
 		if temps >= minutes * 60 and not pris[i] and not claimFailed[i] then
-			local ok, res = pcall(function() return reclamer:InvokeServer("Temps", i) end)
+			local ok, res = invokeTimeout(reclamer, "Temps", i)
 			if ok and res == false then claimFailed[i] = true end
 		end
 	end
@@ -1186,14 +1746,47 @@ task.spawn(function()
 	if destroyed then return end
 	if resultat then
 		conn(resultat.OnClientEvent:Connect(function(kind, text, extra)
+			log(("RESULTAT kind=%s text=%q extra=%s"):format(tostring(kind), tostring(text), serialize(extra)))
+			local lt = tostring(text):lower()
+			if lt:find("trapped") or lt:find("already a trap") then
+				serverTrap.text, serverTrap.at = tostring(text), os.clock()
+				if lt:find("desk") then serverTrap.desk = true end
+				if lt:find("chair") or lt:find("seat") then serverTrap.chair = true end
+				log(("TRAP-SERVER desk=%s chair=%s text=%q"):format(tostring(serverTrap.desk), tostring(serverTrap.chair), tostring(text)))
+				logTrapState("server trapped text")
+			end
 			if kind == "cri" then shoutReadyAt = os.clock() + (tonumber(text) or 20) end
 		end))
+	end
+	local marque = ReplicatedStorage:WaitForChild("Partie", 20) and ReplicatedStorage.Partie:WaitForChild("Marque", 20)
+	if marque then
+		local baseTable = {}
+		conn(marque.OnClientEvent:Connect(function(p)
+			if type(p) == "table" then
+				local titre = tostring(p.titre or "nil")
+				if p.base ~= nil then
+					local rec = baseTable[titre] or { n = 0, maxPts = 0 }
+					rec.n = rec.n + 1 rec.base = p.base rec.maxPts = math.max(rec.maxPts, tonumber(p.pts) or 0)
+					baseTable[titre] = rec
+					log(("BASE titre=%s base=%s n=%d maxPts=%s"):format(titre, tostring(rec.base), rec.n, tostring(rec.maxPts)))
+				end
+				log(("MARQUE pts=%s base=%s jour=%s combo=%s multCombo=%s titre=%s risque=%s marche=%s vu=%s prof=%s tir=%s spam=%s trop=%s double=%s plein=%s bonus=%s payload=%s"):format(
+					tostring(p.pts), tostring(p.base), tostring(p.jour), tostring(p.combo), tostring(p.multCombo), titre,
+					tostring(p.risque), tostring(p.marche), tostring(p.vu), tostring(p.prof), tostring(p.tir), tostring(p.spam),
+					tostring(p.trop), tostring(p.double), tostring(p.plein), tostring(p.bonus), serialize(p)))
+			else
+				log("MARQUE payload=" .. serialize(p))
+			end
+		end))
+		log("MARQUE listener ready")
+	else
+		log("MARQUE remote NOT FOUND")
 	end
 	local tableau = ReplicatedStorage:WaitForChild("Farces", 20) and ReplicatedStorage.Farces:WaitForChild("EcrireTableau", 20)
 	if destroyed then return end
 	if tableau then
 		conn(tableau.OnClientEvent:Connect(function(list)
-			if CFG.autoPlay and not destroyed then tableau:FireServer(1) end
+			log("TABLEAU list=" .. serialize(list) .. " auto=" .. tostring(CFG.autoPlay))
 		end))
 	end
 end)
@@ -1235,41 +1828,291 @@ local function nextCoinPart()
 	visitedPieces[best] = true
 	return best:IsA("BasePart") and best or best:FindFirstChildWhichIsA("BasePart", true)
 end
+
+local function takePigeon(allowInLounge)
+	if (tonumber(LocalPlayer:GetAttribute("Pigeons")) or 0) >= 3 then return false end
+	if not CFG.interact or not CFG.teleport then return false end
+	local r = charRoot()
+	if not r then return false end
+	local best, bestPos, bestDist = nil, nil, math.huge
+	for _, e in ipairs(allPrompts()) do
+		local pr = e.prompt
+		if e.zone == "RecreCour" and pr.Parent and pr.Enabled and pr.MaxActivationDistance > 0
+			and pr.ActionText:lower() == "pick up" and pr.ObjectText:lower() == "pigeon"
+			and os.clock() >= (promptCooldown[pr] or 0) then
+			local sup = promptSupport(pr)
+			if sup then
+				local pos = sup:IsA("Attachment") and sup.WorldPosition or sup.Position
+				local d = (pos - r.Position).Magnitude
+				if d < bestDist then best, bestPos, bestDist = pr, pos, d end
+			end
+		end
+	end
+	if not best then return false end
+	promptCooldown[best] = os.clock() + 3
+	local before = tonumber(LocalPlayer:GetAttribute("Pigeons")) or 0
+	log(("PIGEON fire path=%s pos=(%.1f,%.1f,%.1f) dist=%.1f pigeonsBefore=%d"):format(best:GetFullName(), bestPos.X, bestPos.Y, bestPos.Z, bestDist, before))
+	local triggered = false
+	local promptConn = best.Triggered:Connect(function() triggered = true end)
+	teleportTo(bestPos + Vector3.new(0, 2, 3), bestPos)
+	task.wait(0.25)
+	local function stillWaiting()
+		return CFG.autoPlay and not destroyed and phase() == "Recre" and (allowInLounge or not teacherInLounge()) and best.Parent ~= nil and best.Enabled
+	end
+	if stillWaiting() and fireproximityprompt then
+		pcall(fireproximityprompt, best)
+		task.wait(0.12)
+	end
+	if stillWaiting() and not triggered then
+		pcall(function()
+			best:InputHoldBegin()
+			local holdEnd = os.clock() + math.max(0.1, best.HoldDuration)
+			while os.clock() < holdEnd do
+				if not stillWaiting() then break end
+				task.wait(0.1)
+			end
+			best:InputHoldEnd()
+		end)
+	end
+	task.wait(0.1)
+	promptConn:Disconnect()
+	log(("PIGEON result triggered=%s pigeonsBefore=%d pigeonsAfter=%d stillEnabled=%s"):format(tostring(triggered), before, tonumber(LocalPlayer:GetAttribute("Pigeons")) or 0, tostring(best.Parent ~= nil and best.Enabled)))
+	return true
+end
+
+local GROSSE_BUY = { "Sarbacane", "LanceVentouses", "BoulePuante", "Tarte", "Avion", "PeauBanane", "Coussin", "Reveil", "SeauConfettis", "Airbag", "MegaCoussin", "Fumigene", "Enceinte", "BombeGlue", "BalleGeante", "Briquet", "PetardConfettis", "PoudreEternuer", "BallonEau", "ChewingGum" }
+local buyBusy, buyRetryAt = false, 0
+local buyFailUntil = {}
+local function sacList()
+	local list = {}
+	for id in string.gmatch(tostring(LocalPlayer:GetAttribute("Sac") or ""), "[^,]+") do
+		table.insert(list, id)
+	end
+	return list
+end
+local function ownedCount(id)
+	return tonumber(LocalPlayer:GetAttribute("Inv_" .. id)) or 0
+end
+local function shopPart()
+	local r = charRoot()
+	local best, bestDist = nil, math.huge
+	for _, part in ipairs(workspace:GetDescendants()) do
+		if part.Name == "Interaction" and part:IsA("BasePart") and part.Parent
+			and part.Parent:GetAttribute("TypeStand") == "Boutique" then
+			local d = r and (part.Position - r.Position).Magnitude or 0
+			if d < bestDist then best, bestDist = part, d end
+		end
+	end
+	return best
+end
+local function sacCapacity()
+	local capacity = 3 + (tonumber(LocalPlayer:GetAttribute("BonusSac")) or 0)
+		+ (tonumber(LocalPlayer:GetAttribute("Poches")) or 0)
+	if (tonumber(LocalPlayer:GetAttribute("Telecommande")) or 0) > 0 then capacity = capacity - 1 end
+	if (tonumber(LocalPlayer:GetAttribute("Pigeons")) or 0)
+		+ (LocalPlayer:GetAttribute("PigeonAmi") == true and 1 or 0) > 0 then capacity = capacity - 1 end
+	local hasSnack = false
+	for _, container in ipairs({ LocalPlayer:FindFirstChildOfClass("Backpack"), character() }) do
+		if container and not hasSnack then
+			for _, tool in ipairs(container:GetChildren()) do
+				if tool:IsA("Tool") and CollectionService:HasTag(tool, "Nourriture") then hasSnack = true break end
+			end
+		end
+	end
+	if hasSnack then capacity = capacity - 1 end
+	if (LocalPlayer:GetAttribute("SlapHand") == true or LocalPlayer:GetAttribute("Pass_SlapHand") == true)
+		and LocalPlayer:GetAttribute("EstProf") ~= true and LocalPlayer:GetAttribute("SlapHandRangee") ~= true
+		and (workspace:GetAttribute("ServerMode") == "Match" or LocalPlayer:GetAttribute("InClass") == true) then
+		capacity = capacity - 1
+	end
+	return math.max(0, capacity)
+end
+local function restockGrosse()
+	if buyBusy then return true end
+	if destroyed or phase() ~= "Recre" or os.clock() < buyRetryAt then return false end
+	local day = math.max(1, tonumber(workspace:GetAttribute("Jour")) or 1)
+	local coins = tonumber(LocalPlayer:GetAttribute("Coins")) or 0
+	local missing, owned = {}, {}
+	for _, id in ipairs(GROSSE_BUY) do
+		local it = ITEMS[id]
+		if it and day >= it.rang then
+			local targetStock = (id == "Sarbacane" or id == "LanceVentouses" or id == "BoulePuante") and 2 or 1
+			if ownedCount(id) >= targetStock then
+				table.insert(owned, id)
+			elseif coins >= it.prix + (coins > 800 and 200 or (day <= 2 and 100 or 500)) and os.clock() >= (buyFailUntil[id] or 0) then
+				table.insert(missing, id)
+			end
+		end
+	end
+	local capacity = sacCapacity()
+	local buySig = day .. "|" .. coins .. "|" .. capacity .. "|" .. tostring(LocalPlayer:GetAttribute("Sac")) .. "|" .. table.concat(missing, ",") .. "|" .. table.concat(owned, ",")
+	if buySig ~= trapLogAt.buySig or os.clock() - (trapLogAt.buyAt or 0) > 5 then
+		trapLogAt.buySig, trapLogAt.buyAt = buySig, os.clock()
+		log(("BUY-CHECK day=%d coins=%d capacity=%d sac=%s missing=%s owned=%s"):format(day, coins, capacity,
+			tostring(LocalPlayer:GetAttribute("Sac")), table.concat(missing, ","), table.concat(owned, ",")))
+	end
+	local current = sacList()
+	local currentSet, keep = {}, {}
+	for _, id in ipairs(current) do
+		currentSet[id] = true
+		if (id == "Mouchoirs" or id == "MotExcuse") and ownedCount(id) > 0 then table.insert(keep, id) end
+	end
+	local desired, desiredSet = {}, {}
+	for _, id in ipairs(owned) do
+		if #desired + #keep >= capacity then break end
+		table.insert(desired, id)
+		desiredSet[id] = true
+	end
+	if #desired + #keep < capacity then
+		local others = {}
+		for id, it in pairs(ITEMS) do
+			if not desiredSet[id] and id ~= "Mouchoirs" and id ~= "MotExcuse" and id ~= "Bonbon" and id ~= "Haricots" and id ~= "Sifflet" and id ~= "Tablette" and id ~= "BouleNeige" and id ~= "Pigeon" and id ~= "Telecommande" and id ~= "Peinture" and id ~= "SelCafe" and id ~= "Araignee" and id ~= "Souris" and it.prix > 0 and ownedCount(id) > 0 and day >= it.rang then
+				table.insert(others, id)
+			end
+		end
+		table.sort(others, function(a, b) return score(a) > score(b) end)
+		for _, id in ipairs(others) do
+			if #desired + #keep >= capacity then break end
+			table.insert(desired, id)
+			desiredSet[id] = true
+		end
+	end
+	local desiredSig = table.concat(desired, ",") .. "|" .. table.concat(keep, ",")
+	if desiredSig ~= trapLogAt.desiredSig then
+		trapLogAt.desiredSig = desiredSig
+		log("BUY desired sac: " .. table.concat(desired, ",") .. " keep=" .. table.concat(keep, ","))
+	end
+	local equipNeeded = false
+	for _, id in ipairs(current) do
+		if not desiredSet[id] and not ((id == "Mouchoirs" or id == "MotExcuse") and ownedCount(id) > 0)
+			and os.clock() >= (buyFailUntil[id] or 0) then equipNeeded = true end
+	end
+	for _, id in ipairs(desired) do
+		if not currentSet[id] and os.clock() >= (buyFailUntil[id] or 0) then equipNeeded = true end
+	end
+	if #missing == 0 and not equipNeeded then return false end
+	buyBusy = true
+	buyRetryAt = os.clock() + 5
+	task.spawn(function()
+		pcall(function()
+		local acheter = remote("Farces", "AcheterFarce")
+		local choisirSac = remote("Farces", "ChoisirSac")
+		if #missing > 0 and acheter then
+			local shop = shopPart()
+			if not shop then
+				for _, id in ipairs(missing) do buyFailUntil[id] = os.clock() + 10 end
+				missing = {}
+			else
+				log(("SHOP teleport pos=(%.1f,%.1f,%.1f) coins=%s missing=%s"):format(shop.Position.X, shop.Position.Y, shop.Position.Z, tostring(LocalPlayer:GetAttribute("Coins")), table.concat(missing, ",")))
+				teleportTo(shop.Position + Vector3.new(0, 2, 3), shop.Position)
+				task.wait(0.25)
+			end
+			for _, id in ipairs(missing) do
+				if destroyed or not CFG.autoPlay or phase() ~= "Recre" then break end
+				if shop then teleportTo(shop.Position + Vector3.new(0, 2, 3), shop.Position) task.wait(0.35) end
+				if ownedCount(id) < ((id == "Sarbacane" or id == "LanceVentouses" or id == "BoulePuante") and 2 or 1) and (tonumber(LocalPlayer:GetAttribute("Coins")) or 0) >= ITEMS[id].prix + (((tonumber(LocalPlayer:GetAttribute("Coins")) or 0) > 800 and 200) or ((tonumber(workspace:GetAttribute("Jour")) or 1) <= 2 and 100 or 500)) then
+					local ok, res = invokeTimeout(acheter, id)
+					log(("BUY id=%s prix=%d ok=%s res=%s coinsAfter=%s invAfter=%s"):format(id, ITEMS[id].prix, tostring(ok), serialize(res), tostring(LocalPlayer:GetAttribute("Coins")), tostring(LocalPlayer:GetAttribute("Inv_" .. id))))
+					if not ok or not res then
+						buyFailUntil[id] = os.clock() + 10
+						break
+					end
+					task.wait(0.4)
+				end
+			end
+		end
+		if choisirSac and not destroyed and CFG.autoPlay and phase() == "Recre" then
+			local nowOwned = {}
+			for _, id in ipairs(GROSSE_BUY) do
+				if day >= ITEMS[id].rang and ownedCount(id) > 0 then table.insert(nowOwned, id) end
+			end
+			local nowCurrent = sacList()
+			local nowSet, nowKeep = {}, 0
+			for _, id in ipairs(nowCurrent) do
+				nowSet[id] = true
+				if (id == "Mouchoirs" or id == "MotExcuse") and ownedCount(id) > 0 then nowKeep = nowKeep + 1 end
+			end
+			capacity = sacCapacity()
+			local nowDesired, nowDesiredSet = {}, {}
+			for _, id in ipairs(nowOwned) do
+				if #nowDesired + nowKeep >= capacity then break end
+				table.insert(nowDesired, id)
+				nowDesiredSet[id] = true
+			end
+			if #nowDesired + nowKeep < capacity then
+				local others = {}
+				for id, it in pairs(ITEMS) do
+					if not nowDesiredSet[id] and id ~= "Mouchoirs" and id ~= "MotExcuse" and id ~= "Bonbon" and id ~= "Haricots" and id ~= "Sifflet" and id ~= "Tablette" and id ~= "BouleNeige" and id ~= "Pigeon" and id ~= "Telecommande" and id ~= "Peinture" and id ~= "SelCafe" and id ~= "Araignee" and id ~= "Souris" and it.prix > 0 and ownedCount(id) > 0 and day >= it.rang then
+						table.insert(others, id)
+					end
+				end
+				table.sort(others, function(a, b) return score(a) > score(b) end)
+				for _, id in ipairs(others) do
+					if #nowDesired + nowKeep >= capacity then break end
+					table.insert(nowDesired, id)
+					nowDesiredSet[id] = true
+				end
+			end
+			log("BUY nowDesired sac: " .. table.concat(nowDesired, ","))
+			for _, id in ipairs(nowDesired) do
+				if destroyed or not CFG.autoPlay or phase() ~= "Recre" then break end
+				if not nowSet[id] and #sacList() < capacity and os.clock() >= (buyFailUntil[id] or 0) then
+					local ok, res = invokeTimeout(choisirSac, id, true)
+					log(("EQUIP-ADD id=%s ok=%s res=%s sac=%s"):format(id, tostring(ok), serialize(res), tostring(LocalPlayer:GetAttribute("Sac"))))
+					if not ok or not res then buyFailUntil[id] = os.clock() + 60 end
+					task.wait(0.1)
+				end
+			end
+		end
+		end)
+		buyBusy = false
+		logInventory("after buy/equip")
+	end)
+	return true
+end
+
+local snapshotAt, lastCoursLog, lastCoursLogAt = 0, nil, 0
+log("FULLDEBUG boot phase=" .. tostring(phase()) .. " place=" .. tostring(LocalPlayer:GetAttribute("Place")))
 task.spawn(function()
 	while gui.Parent and not destroyed do
 		task.wait(0.12)
 		waitLabel.Visible = CFG.autoPlay and phase() == "Recre" and not teacherInLounge()
-		if not CFG.autoPlay then
-			continue
-		end
 		local ph = phase()
 		if ph ~= lastPhase then
+			log(("PHASE %s -> %s jour=%s cours=%s"):format(tostring(lastPhase), tostring(ph), tostring(workspace:GetAttribute("Jour")), tostring(workspace:GetAttribute("Cours"))))
 			lastPhase = ph
+			if ph == "Bilan" or ph == "Intro" or ph == "Places" or ph == "Ceremonie" or ph == "Recre" or ph == "Rentree" then
+				serverTrap.desk, serverTrap.chair, serverTrap.text = false, false, nil
+			end
+			task.spawn(function() logSnapshot("phase " .. tostring(ph)) logTrapState("phase " .. tostring(ph)) logCensus("phase " .. tostring(ph)) end)
 			pretFiredFor, seatFiredFor, rejouerFiredFor = nil, nil, nil
 			claimFailed = {}
 			visitedPieces = {}
-			if ph == "Cours" then sitOwnSeat() end
+			recreAttempted = {}
+			if ph == "Cours" and CFG.autoPlay then sitOwnSeat() end
 		end
+		if not CFG.autoPlay then continue end
 		if os.clock() - claimAt > 45 then claimAt = os.clock() task.spawn(claimGifts) end
+		if os.clock() - snapshotAt > 10 then snapshotAt = os.clock() task.spawn(function() logSnapshot("10s") logTrapState("10s") end) end
 		local inMatch = workspace:GetAttribute("ServerMode") == "Match" or LocalPlayer:GetAttribute("InClass") == true
 		if not inMatch and ph == nil then
 			if LocalPlayer:GetAttribute("DansLeBus") ~= true and os.clock() - busFiredAt > 3 then
 				busFiredAt = os.clock()
 				local bus = remote("Lobby", "MonterBus")
-				if bus then bus:FireServer("HUD") end
+				if bus then log("BUS MonterBus HUD") bus:FireServer("HUD") end
 			end
 		elseif ph == "Intro" or ph == "Bilan" or ph == "Ceremonie" or ph == "Classement" then
 			local key = ph .. tostring(workspace:GetAttribute("Jour"))
 			if pretFiredFor ~= key then
 				pretFiredFor = key
 				local pret = remote("Partie", "Pret")
-				if pret then pret:FireServer() end
+				if pret then log("PRET phase=" .. tostring(ph)) pret:FireServer() end
 			end
 			if ph == "Ceremonie" or ph == "Classement" then
 				local q = remote("Partie", "Quitter")
 				if q and rejouerFiredFor ~= key then
 					rejouerFiredFor = key
-					q:FireServer("Rejouer")
+					log("REJOUER") q:FireServer("Rejouer")
 				end
 			end
 		elseif ph == "Places" then
@@ -1279,8 +2122,9 @@ task.spawn(function()
 				if choisir then
 					task.spawn(function()
 						for _, seatNo in ipairs(CFG.seatOrder) do
-							if destroyed or phase() ~= "Places" then break end
-							choisir:FireServer(seatNo)
+							if destroyed or not CFG.autoPlay or phase() ~= "Places" then break end
+							if table.find(CFG.seatOrder, LocalPlayer:GetAttribute("Place")) then break end
+							log("SEAT try " .. seatNo .. " placeNow=" .. tostring(LocalPlayer:GetAttribute("Place"))) choisir:FireServer(seatNo)
 							local deadline = os.clock() + 1
 							while os.clock() < deadline and not destroyed and phase() == "Places" do
 								if LocalPlayer:GetAttribute("Place") == seatNo then break end
@@ -1292,7 +2136,12 @@ task.spawn(function()
 				end
 			end
 		elseif ph == "Cours" then
-			pcall(coursTick)
+			local ok, res = pcall(coursTick)
+			if not ok then log("COURS-ERROR " .. tostring(res))
+			elseif res ~= lastCoursLog or os.clock() - lastCoursLogAt > 2 then
+				lastCoursLog, lastCoursLogAt = res, os.clock()
+				log("COURS " .. tostring(res))
+			end
 		elseif ph == "Recre" then
 			local phaseFin = tonumber(workspace:GetAttribute("PhaseFin"))
 			local timeLeft = phaseFin and (phaseFin - workspace:GetServerTimeNow()) or 999
@@ -1303,13 +2152,29 @@ task.spawn(function()
 					local part = gardenPart()
 					if part then teleportTo(part.Position + Vector3.new(0, 3, 0)) end
 				end
+			elseif false then
+			elseif timeLeft < 3 then
+				if os.clock() - gardenAt > 1 then
+					gardenAt = os.clock()
+					local part = gardenPart()
+					if part then teleportTo(part.Position + Vector3.new(0, 3, 0)) end
+				end
 			elseif CFG.interact and CFG.teleport and not inLounge and keyPromptAvailable()
 				and os.clock() - recreTryAt >= 0.3 then
 				recreTryAt = os.clock()
 				tryInteract(fakeSafeState(), true)
+			elseif not inLounge and takePigeon() then
+				coinAt = 0
+			elseif CFG.interact and CFG.teleport and not inLounge and os.clock() - recreTryAt >= 0.3
+				and tryInteract(fakeSafeState(), false, true) then
+				recreTryAt = os.clock()
+			elseif timeLeft > 20 and not inLounge and restockGrosse() then
 			elseif CFG.interact and CFG.teleport and inLounge and os.clock() - recreTryAt >= 0.3 then
 				recreTryAt = os.clock()
-				tryInteract(fakeSafeState())
+				if not tryInteract(fakeSafeState()) and not takePigeon(true) then
+					local pp = nextCoinPart()
+					if pp then teleportTo(pp.Position + Vector3.new(0, 2, 0)) end
+				end
 			elseif not inLounge then
 				if os.clock() - coinAt > 0.5 then
 					coinAt = os.clock()
@@ -1319,7 +2184,9 @@ task.spawn(function()
 			end
 		elseif ph == "Rentree" then
 			sitOwnSeat()
-			if CFG.interact and CFG.teleport and os.clock() - rentreeTryAt >= 0.3 then
+			local rFin = tonumber(workspace:GetAttribute("PhaseFin"))
+			local rLeft = rFin and (rFin - workspace:GetServerTimeNow()) or 999
+			if rLeft > 5 and CFG.interact and CFG.teleport and os.clock() - rentreeTryAt >= 0.3 then
 				rentreeTryAt = os.clock()
 				tryInteract(fakeSafeState())
 			end
